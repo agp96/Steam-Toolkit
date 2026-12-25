@@ -89,6 +89,7 @@
 
     return {
       sessionId: window.g_sessionID || null,
+      viewerSteamId: (typeof window.g_steamID !== 'undefined' && window.g_steamID) ? String(window.g_steamID) : null,
       country: window.g_strCountryCode || (wallet && wallet.wallet_country) || 'ES',
       language: window.g_strLanguage || 'english',
       walletInfo: {

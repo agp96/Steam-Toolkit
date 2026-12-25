@@ -13,20 +13,20 @@ Injects a collapsible **Steam Badge Tools** panel directly on your Steam Badges 
 - **Booster Pack Eligibility & Drop Rate Bonus**:
   - Fetches your eligible games from Steam's `/my/ajaxgetboostereligibility/` endpoint on your own profile.
   - Calculates your level-based booster drop rate bonus (`+20%` per 10 Steam levels).
-  - Provides sortable inline dropdowns (by Name, Level, or Cards) for both ready-to-craft badges and booster-eligible games.
+  - Provides sortable inline dropdowns (by Name, Level, or Cards) with direct `/gamecards/<appId>/` links for both ready-to-craft badges and booster-eligible games.
 - **Sequential Mass Crafter**:
-  - Crafts all ready badges via Steam's `/ajaxcraftbadge/` endpoint using your active browser session, with a `1.5s` delay between requests, confirmation modal, live progress bar, per-game status log, and abort support.
+  - Crafts all ready badges via Steam's `/ajaxcraftbadge/` endpoint using your active browser session, with a `1.5s` delay between requests, confirmation modal, live progress bar, inline reload button, per-game status log, and abort support.
 - **ArchiSteamFarm (ASF) IPC & STM Bot Card Finder**:
   - Connects optionally to a local ArchiSteamFarm IPC instance (default `http://127.0.0.1:1242`, optional `IPCPassword`, configurable bot name) to verify bot status with detailed error reporting.
-  - Fetches the official ASF STM bot listing (`asf.justarchi.net/Api/Listing/Bots`, filtering for 1:1 normal card trade bots) and scans bot inventories in batches of 5 (paginated up to `2000` items/page, `2.5s` delay between bots, respecting HTTP 429 rate limits).
-  - Caches discovered bot inventories locally in `browser.storage.local` (24-hour per-bot refresh TTL) and displays direct Steam 1:1 trade offer links for any game in your badge list.
+  - Fetches the official ASF STM bot listing (`asf.justarchi.net/Api/Listing/Bots`, filtering for 1:1 normal card trade bots) and scans bot inventories in batches of 5 (up to 5 pages at `500` items/page, `2.5s` delay between bots, respecting HTTP 429 rate limits) with live progress and stop support.
+  - Caches discovered bot inventories locally in `browser.storage.local` (24-hour per-bot refresh TTL with automatic expiry pruning) and displays direct Steam 1:1 trade offer links for any game in your badge list.
 
 ### 2. Steam Gamecards Pages (`steamcommunity.com/id/*/gamecards/*`, `steamcommunity.com/profiles/*/gamecards/*`, `steamcommunity.com/my/gamecards/*`)
 Displays the lowest active sell price for every trading card (owned and unowned) directly below each card's subtitle in the badge grid, as well as in the cards-to-collect list:
 - **Orderbook-First Price Lookup**: Queries Steam's `/market/orderbook` endpoint using your active session (with retry plus `/market/priceoverview/` and listing histogram fallbacks, including `totalListings` parsing from `sell_order_summary`) to display `price (available · listed)` (prioritizing missing cards and deduplicating shared cards).
 - **Estimated Missing & Full Set Totals**: Aggregates the lowest sell prices of missing cards and the full set into a summary bar above the card grid with session caching (`10m` TTL for complete results, `1m` TTL for partial results missing listing counts) and a manual refresh button.
 
-### 3. Steam Inventory Mass Seller (`steamcommunity.com/id/*/inventory*`, `steamcommunity.com/profiles/*/inventory*`)
+### 3. Steam Inventory Mass Seller (`steamcommunity.com/id/*/inventory*`, `steamcommunity.com/profiles/*/inventory*`, `steamcommunity.com/my/inventory*`)
 Adds a toolbar and a mass-listing workflow to your Steam Inventory:
 - **Selection Mode & Range Selection**: Toggle **Quick Sell / Select Mode** to click items or `Shift+Click` ranges across inventory tabs, **Select Visible Marketable**, or **Deselect All**.
 - **On-Demand Market Price Lookup**: Fetches Steam Community Market prices when opening the **Prepare Sale** modal via `/market/orderbook` first (with `/market/priceoverview/` and listing histogram fallbacks), session caching, and polite delays between unique items (`appid + market_hash_name`).
@@ -45,7 +45,7 @@ Injects a single-row bar above the purchase area (`#game_area_purchase`) with 7 
 3. **ITAD Best Current Price & Historical Low**:
    - Queries `api.augmentedsteam.com/prices/v2` across all authorized stores to show `Best:` (clickable best current price with `Best Price Now`, shop, discount, and voucher tooltip) and `Low:` (global historical low linked to ITAD price history with `Low Price Ever`, shop, discount, and date tooltip).
 4. **Fanatical Price Checker**:
-   - Displays the `FANATICAL` tag with any active discount percentage right beside it and the clickable Fanatical price (plus original price when on sale and historical low/voucher tooltip) underneath, using CheapShark + Frankfurter USD→EUR as fallback.
+   - Displays the `FANATICAL` tag with any active discount percentage right beside it and the clickable Fanatical price (plus original price when on sale and historical low/voucher tooltip) underneath, using CheapShark + Frankfurter USD FX conversion as fallback.
 5. **ITAD Bundles**:
    - Shows whether the game is currently in an active bundle (`Active` / `Active (N)`), how many times it has been bundled before (`N past`), or `None`, linking to the clean IsThereAnyDeal bundle/game info page with details in the tooltip.
 6. **HowLongToBeat Main Story Duration**:
@@ -125,7 +125,7 @@ This extension collects **zero telemetry or personal analytics** (`data_collecti
 ### Permissions & External Endpoints
 - `storage`: Stores local configuration, parsed `.ods` game map, STM bot cache, and temporary session price caches.
 - `*://steamcommunity.com/*` & `*://store.steampowered.com/app/*`: Reads badge/inventory/store DOM data and interacts with Steam endpoints using your existing browser session.
-- `https://api.augmentedsteam.com/*`, `https://www.cheapshark.com/*`, `https://api.frankfurter.app/*`: Fetches Fanatical deals, ITAD best/lowest prices and bundles, HowLongToBeat durations, OpenCritic scores, and USD→EUR exchange rates.
+- `https://api.augmentedsteam.com/*`, `https://www.cheapshark.com/*`, `https://api.frankfurter.app/*`: Fetches Fanatical deals, ITAD best/lowest prices and bundles, HowLongToBeat durations, OpenCritic scores, and USD currency exchange rates.
 - `https://drive.google.com/*`, `https://drive.usercontent.google.com/*`, `https://docs.google.com/*`, `https://*.googleusercontent.com/*`: Downloads your user-provided `.ods` file or exports a shared Google Sheet as `.ods` when configured.
 - `https://*.onedrive.live.com/*`, `https://onedrive.live.com/*`, `https://*.1drv.com/*`, `https://*.1drv.ms/*`, `https://1drv.ms/*`, `https://*.sharepoint.com/*`, `https://api.onedrive.com/*`: Downloads your user-provided `.ods` file from OneDrive when configured.
 - `https://asf.justarchi.net/*`: Retrieves the public ASF STM trading bot directory.

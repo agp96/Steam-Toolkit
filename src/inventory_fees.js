@@ -18,10 +18,13 @@ const SBT_Fees = (() => {
     return SBT_Utils.parseSteamPriceToCents(priceStr);
   }
 
-  function formatCentsToCurrency(cents, currencySymbol = DEFAULT_CURRENCY_SYMBOL) {
+  function formatCentsToCurrency(cents, currencyOrSymbol = DEFAULT_CURRENCY_SYMBOL) {
+    if (typeof currencyOrSymbol === 'number' && SBT_Utils && typeof SBT_Utils.formatPriceMinorUnits === 'function') {
+      return SBT_Utils.formatPriceMinorUnits(cents, currencyOrSymbol);
+    }
     const safeCents = Math.max(0, Math.round(Number(cents) || 0));
     const units = (safeCents / 100).toFixed(2);
-    return currencySymbol ? (units + ' ' + currencySymbol) : units;
+    return currencyOrSymbol ? (units + ' ' + currencyOrSymbol) : units;
   }
 
   function calculateAmountToSendForDesiredReceivedAmount(receivedAmount, publisherFeeRate = null, walletInfo = {}) {
@@ -83,15 +86,7 @@ const SBT_Fees = (() => {
 
       if (result.buyerPays > safeBuyerPrice) {
         if (undershot) {
-          const adjusted = calculateAmountToSendForDesiredReceivedAmount(received - 1, pubRate, walletInfo);
-          const diff = safeBuyerPrice - adjusted.buyerPays;
-          return {
-            receivedAmount: adjusted.receivedAmount,
-            steamFee: adjusted.steamFee + diff,
-            publisherFee: adjusted.publisherFee,
-            fees: adjusted.fees + diff,
-            buyerPays: safeBuyerPrice
-          };
+          return calculateAmountToSendForDesiredReceivedAmount(received - 1, pubRate, walletInfo);
         }
         received--;
       } else {

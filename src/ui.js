@@ -12,6 +12,7 @@ const SBT_UI = (() => {
   const el = SBT_Utils.el;
   let _panelEl = null;
   let _modalOverlay = null;
+  let _detachModalEscape = null;
   let _currentData = null;
   let _currentCallbacks = null;
 
@@ -34,6 +35,10 @@ const SBT_UI = (() => {
     if (data.readyToCraft > 0) {
       headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
       headerLeft.appendChild(el('span', 'sbt-header-badge', data.readyToCraft + ' ready'));
+    }
+    if (data.failedPages > 0) {
+      headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
+      headerLeft.appendChild(el('span', 'sbt-header-stat', '\u26A0 ' + data.failedPages + ' page(s) failed'));
     }
   }
 
@@ -309,6 +314,11 @@ const SBT_UI = (() => {
     const list = el('ul', 'sbt-dropdown-list');
     container.appendChild(list);
 
+    function buildGamecardsHref(appId, isFoil) {
+      const profileBase = window.location.pathname.replace(/\/badges\/?$/, '');
+      return profileBase + '/gamecards/' + appId + '/' + (isFoil ? '?border=1' : '');
+    }
+
     function renderList(sortedItems) {
       // Clear list safely (no innerHTML)
       while (list.firstChild) {
@@ -319,7 +329,15 @@ const SBT_UI = (() => {
         if (typeof item === 'string') {
           li.textContent = item;
         } else if (item.gameName) {
-          li.appendChild(el('span', 'sbt-drop-name', item.gameName));
+          if (item.appId) {
+            const nameLink = el('a', 'sbt-drop-name sbt-gc-card-link', item.gameName);
+            nameLink.href = buildGamecardsHref(item.appId, item.isFoil);
+            nameLink.target = '_blank';
+            nameLink.rel = 'noopener noreferrer';
+            li.appendChild(nameLink);
+          } else {
+            li.appendChild(el('span', 'sbt-drop-name', item.gameName));
+          }
           if (item.badgeCount) {
             let info = ' \u2014 ' + item.badgeCount + ' badge' + (item.badgeCount > 1 ? 's' : '') + ' ready';
             info += ' \u00B7 Lvl ' + item.badgeLevel + ' \u2192 Lvl ' + (item.nextLevel || item.badgeLevel + 1);
@@ -450,6 +468,12 @@ const SBT_UI = (() => {
     const progressEl = document.getElementById('sbt-craft-progress');
     if (progressEl) progressEl.classList.add('sbt-active');
 
+    const oldReloadBtn = document.getElementById('sbt-craft-reload-btn');
+    if (oldReloadBtn) oldReloadBtn.remove();
+
+    const stopBtn = document.getElementById('sbt-craft-abort-btn');
+    if (stopBtn) stopBtn.style.display = '';
+
     const fillEl = document.getElementById('sbt-craft-progress-fill');
     if (fillEl) fillEl.style.width = ((current / total) * 100) + '%';
 
@@ -475,6 +499,16 @@ const SBT_UI = (() => {
 
     const stopBtn = document.getElementById('sbt-craft-abort-btn');
     if (stopBtn) stopBtn.style.display = 'none';
+
+    const progressEl = document.getElementById('sbt-craft-progress');
+    if (progressEl && results.succeeded > 0 && !document.getElementById('sbt-craft-reload-btn')) {
+      const reloadBtn = el('button', 'sbt-btn sbt-btn-sm', '\u21BB Reload');
+      reloadBtn.id = 'sbt-craft-reload-btn';
+      reloadBtn.type = 'button';
+      reloadBtn.title = 'Reload page to refresh crafted badges';
+      reloadBtn.addEventListener('click', () => window.location.reload());
+      progressEl.appendChild(reloadBtn);
+    }
   }
 
   // ──────────────────────────────────────────────
@@ -482,9 +516,12 @@ const SBT_UI = (() => {
   // ──────────────────────────────────────────────
 
   function showConfirmModal(title, message, onConfirm) {
-    if (_modalOverlay) _modalOverlay.remove();
+    closeModal();
 
     _modalOverlay = el('div', 'sbt-modal-overlay');
+    if (typeof SBT_Utils.attachModalEscape === 'function') {
+      _detachModalEscape = SBT_Utils.attachModalEscape(_modalOverlay, closeModal);
+    }
     const modal = el('div', 'sbt-modal');
     modal.appendChild(el('div', 'sbt-modal-title', title));
     modal.appendChild(el('div', 'sbt-modal-text', message));
@@ -504,10 +541,16 @@ const SBT_UI = (() => {
     });
 
     document.body.appendChild(_modalOverlay);
-    requestAnimationFrame(() => _modalOverlay.classList.add('sbt-visible'));
+    requestAnimationFrame(() => {
+      if (_modalOverlay) _modalOverlay.classList.add('sbt-visible');
+    });
   }
 
   function closeModal() {
+    if (_detachModalEscape) {
+      _detachModalEscape();
+      _detachModalEscape = null;
+    }
     if (_modalOverlay) {
       const overlayToRemove = _modalOverlay;
       _modalOverlay = null;

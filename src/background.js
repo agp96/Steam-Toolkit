@@ -10,16 +10,17 @@ const FANATICAL_STORE_ID = '15';
 const ITAD_FANATICAL_SHOP_ID = 6;
 const ITAD_DEFAULT_COUNTRY = 'ES';
 const FANATICAL_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const FANATICAL_PARTIAL_TTL_MS = 5 * 60 * 1000; // 5 minutes for partial responses
 const APP_META_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const APP_META_EMPTY_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const FX_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const STM_BOTS_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const DEFAULT_USD_TO_EUR = 0.92;
 const ODS_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000; // Auto-sync Drive every 6 hours
 const ODS_SYNC_RETRY_COOLDOWN_MS = 5 * 60 * 1000; // Cooldown after failed background sync
 
 let _activeSyncPromise = null;
-let _lastSyncFailUrl = '';
-let _lastSyncFailAt = 0;
+let _usdRatesPromise = null;
 
 browser.runtime.onMessage.addListener((message) => {
   if (!message || !message.action) return;
@@ -38,7 +39,7 @@ browser.runtime.onMessage.addListener((message) => {
     }));
   }
 
-  if (message.action === 'SBT_SYNC_DRIVE_URL' || message.action === 'SBT_SYNC_ONEDRIVE_URL') {
+  if (message.action === 'SBT_SYNC_DRIVE_URL') {
     return handleSyncDriveUrl(message.url).catch((error) => ({
       success: false,
       error: error.message
@@ -113,7 +114,10 @@ async function handleParseOdsBase64(base64) {
     bytes[i] = binary.charCodeAt(i);
   }
   const parsedLib = await SBT_ODS.parseODSBuffer(bytes.buffer);
-  await browser.storage.local.set({ sbt_ods_library: parsedLib });
+  await browser.storage.local.set({
+    sbt_ods_library: parsedLib,
+    sbt_ods_source: 'local'
+  });
   return { success: true, totalGames: parsedLib.uniqueGames };
 }
 
@@ -126,14 +130,12 @@ async function handleSyncDriveUrl(rawUrl) {
 
   await browser.storage.local.set({
     sbt_ods_library: parsedLib,
+    sbt_ods_source: 'drive',
     sbt_drive_url: cleanUrl,
-    sbt_drive_last_sync: Date.now(),
-    sbt_onedrive_url: cleanUrl,
-    sbt_onedrive_last_sync: Date.now()
+    sbt_drive_last_sync: Date.now()
   });
-
-  _lastSyncFailUrl = '';
-  _lastSyncFailAt = 0;
+  await browser.storage.local.remove(['sbt_onedrive_url', 'sbt_onedrive_last_sync']).catch(() => {});
+  await writeSessionTtlEntry('sbt_ods_sync_fail_v1', { url: '' }, 1000).catch(() => {});
 
   return { success: true, totalGames: parsedLib.uniqueGames };
 }
@@ -171,6 +173,15 @@ function extractGoogleSheetExportUrl(parsedUrl) {
     return 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(match[1]) + '/export?format=ods';
   }
   return null;
+}
+
+function encodeUtf8Base64Url(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\//g, '_').replace(/\+/g, '-').replace(/=+$/, '');
 }
 
 async function downloadCloudOdsFile(shareUrl) {
@@ -216,17 +227,17 @@ async function downloadCloudOdsFile(shareUrl) {
   }
 
   // 3. OneDrive / SharePoint / direct .ods URL
-  let directUrl = shareUrl.trim();
-  if (directUrl.includes('embed?')) {
-    directUrl = directUrl.replace('embed?', 'download?');
-  } else if (directUrl.includes('?')) {
-    if (!directUrl.includes('download=1')) directUrl += '&download=1';
-  } else {
-    directUrl += '?download=1';
+  const directUrlObj = new URL(parsedUrl.href);
+  if (/embed/i.test(directUrlObj.pathname)) {
+    directUrlObj.pathname = directUrlObj.pathname.replace(/embed(?=\/?$)/i, 'download');
   }
+  if (!directUrlObj.searchParams.has('download')) {
+    directUrlObj.searchParams.set('download', '1');
+  }
+  const directUrl = directUrlObj.href;
 
   try {
-    const b64 = btoa(shareUrl.trim()).replace(/\//g, '_').replace(/\+/g, '-').replace(/=+$/, '');
+    const b64 = encodeUtf8Base64Url(shareUrl.trim());
     const apiUrl = 'https://api.onedrive.com/v1.0/shares/u!' + b64 + '/root/content';
     const buf = await fetchZipBuffer(apiUrl);
     if (buf) return buf;
@@ -244,6 +255,7 @@ async function downloadCloudOdsFile(shareUrl) {
 async function handleCheckOdsGame(rawTitle) {
   const stored = await browser.storage.local.get([
     'sbt_ods_library',
+    'sbt_ods_source',
     'sbt_drive_url',
     'sbt_drive_last_sync',
     'sbt_onedrive_url',
@@ -251,11 +263,13 @@ async function handleCheckOdsGame(rawTitle) {
   ]);
 
   let lib = stored.sbt_ods_library;
+  const isLocalSource = stored.sbt_ods_source === 'local';
   const driveUrl = stored.sbt_drive_url || stored.sbt_onedrive_url;
   const lastSync = stored.sbt_drive_last_sync || stored.sbt_onedrive_last_sync || 0;
 
-  const inFailCooldown = driveUrl === _lastSyncFailUrl && (Date.now() - _lastSyncFailAt < ODS_SYNC_RETRY_COOLDOWN_MS);
-  if (driveUrl && !inFailCooldown && (!lib || (Date.now() - lastSync > ODS_SYNC_INTERVAL_MS))) {
+  const failEntry = await readSessionTtlEntry('sbt_ods_sync_fail_v1');
+  const inFailCooldown = Boolean(failEntry && failEntry.url && failEntry.url === driveUrl);
+  if (!isLocalSource && driveUrl && !inFailCooldown && (!lib || (Date.now() - lastSync > ODS_SYNC_INTERVAL_MS))) {
     try {
       if (!_activeSyncPromise) {
         _activeSyncPromise = handleSyncDriveUrl(driveUrl).finally(() => {
@@ -268,13 +282,12 @@ async function handleCheckOdsGame(rawTitle) {
         lib = refreshed.sbt_ods_library;
       }
     } catch (e) {
-      _lastSyncFailUrl = driveUrl;
-      _lastSyncFailAt = Date.now();
+      await writeSessionTtlEntry('sbt_ods_sync_fail_v1', { url: driveUrl }, ODS_SYNC_RETRY_COOLDOWN_MS).catch(() => {});
     }
   }
 
   if (!lib || !lib.gamesMap) {
-    return { loaded: false, owned: false, platforms: [], hasUrl: Boolean(driveUrl) };
+    return { loaded: false, owned: false, platforms: [], hasUrl: Boolean(driveUrl), source: stored.sbt_ods_source || null };
   }
 
   const match = SBT_ODS.findGameInLibrary(lib.gamesMap, rawTitle);
@@ -285,7 +298,8 @@ async function handleCheckOdsGame(rawTitle) {
       platforms: match.platforms,
       matchedTitle: match.originalTitle,
       totalGames: lib.uniqueGames,
-      hasUrl: Boolean(driveUrl)
+      hasUrl: Boolean(driveUrl),
+      source: stored.sbt_ods_source || null
     };
   }
 
@@ -294,7 +308,8 @@ async function handleCheckOdsGame(rawTitle) {
     owned: false,
     platforms: [],
     totalGames: lib.uniqueGames,
-    hasUrl: Boolean(driveUrl)
+    hasUrl: Boolean(driveUrl),
+    source: stored.sbt_ods_source || null
   };
 }
 
@@ -303,44 +318,42 @@ async function handleCheckOdsGame(rawTitle) {
 // ──────────────────────────────────────────────
 
 async function readSessionTtlEntry(key) {
-  if (!browser.storage || !browser.storage.session) return null;
-  try {
-    const cached = await browser.storage.session.get(key);
-    const entry = cached[key];
-    if (entry && (!entry.expiresAt || Date.now() < entry.expiresAt)) {
-      return entry;
-    }
-  } catch (e) { /* ignore */ }
-  return null;
+  const res = await getBucketEntries(TTL_CACHE_STORAGE_KEY, [key]);
+  return res[key] || null;
 }
 
 async function writeSessionTtlEntry(key, payload, ttlMs) {
-  if (!browser.storage || !browser.storage.session) return;
-  try {
-    await browser.storage.session.set({
-      [key]: { ...payload, expiresAt: Date.now() + ttlMs }
-    });
-  } catch (e) { /* ignore */ }
+  await setBucketEntry(TTL_CACHE_STORAGE_KEY, TTL_CACHE_MAX_ENTRIES, key, payload, ttlMs);
 }
 
-async function getUsdToEurRate() {
-  const rateKey = 'sbt_usd_eur_rate_v2';
+async function getUsdRates() {
+  const rateKey = 'sbt_usd_fx_rates_v1';
   const entry = await readSessionTtlEntry(rateKey);
-  if (entry && entry.rate) {
-    return entry.rate;
+  if (entry && entry.rates) {
+    return entry.rates;
   }
-  try {
-    const resp = await fetch('https://api.frankfurter.app/latest?from=USD&to=EUR');
-    if (resp.ok) {
-      const data = await resp.json();
-      const rate = data && data.rates && data.rates.EUR;
-      if (rate) {
-        await writeSessionTtlEntry(rateKey, { rate }, FX_CACHE_TTL_MS);
-        return rate;
+  if (_usdRatesPromise) {
+    return _usdRatesPromise;
+  }
+  _usdRatesPromise = (async () => {
+    try {
+      const resp = await fetch('https://api.frankfurter.app/latest?from=USD');
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && data.rates && typeof data.rates === 'object') {
+          const rates = { ...data.rates, USD: 1 };
+          await writeSessionTtlEntry(rateKey, { rates }, FX_CACHE_TTL_MS);
+          return rates;
+        }
       }
-    }
-  } catch (err) { /* ignore */ }
-  return DEFAULT_USD_TO_EUR;
+    } catch (err) { /* ignore */ }
+    return { USD: 1, EUR: DEFAULT_USD_TO_EUR };
+  })();
+  try {
+    return await _usdRatesPromise;
+  } finally {
+    _usdRatesPromise = null;
+  }
 }
 
 function buildFanaticalSearchUrl(gameName) {
@@ -351,8 +364,8 @@ function buildFanaticalSearchUrl(gameName) {
 
 async function formatItadPrice(priceObj, targetCurrency = 3) {
   if (!priceObj || typeof priceObj.amount !== 'number' || priceObj.amount < 0) return null;
-  const currencyMap = { EUR: 3, USD: 1, GBP: 2 };
-  const sourceCurrency = currencyMap[priceObj.currency];
+  const isoMap = SBT_Utils.ISO_TO_CURRENCY || { EUR: 3, USD: 1, GBP: 2 };
+  const sourceCurrency = isoMap[String(priceObj.currency || '').toUpperCase()];
   if (sourceCurrency) {
     return formatAmountForTarget(Math.round(priceObj.amount * 100), sourceCurrency, targetCurrency, true);
   }
@@ -474,15 +487,21 @@ async function fetchFanaticalFromItad(appId, fallbackTitle = '', country = ITAD_
   const numericId = parseInt(appId, 10);
   if (!numericId || Number.isNaN(numericId)) return null;
 
-  const [fanJson, allJson] = await Promise.all([
-    fetchItadPricesPayload(numericId, country, [ITAD_FANATICAL_SHOP_ID]).catch(() => null),
-    fetchItadPricesPayload(numericId, country, null).catch(() => null)
-  ]);
-
   const key = 'app/' + numericId;
-  const fanEntry = fanJson && fanJson.prices && fanJson.prices[key];
+  const allJson = await fetchItadPricesPayload(numericId, country, null).catch(() => null);
   const allEntry = allJson && allJson.prices && allJson.prices[key];
 
+  let fanJson = null;
+  let fanAttempted = false;
+  if (!allJson) {
+    fanAttempted = true;
+    fanJson = await fetchItadPricesPayload(numericId, country, [ITAD_FANATICAL_SHOP_ID]).catch(() => null);
+  } else if (allEntry && allEntry.current && (!allEntry.current.shop || allEntry.current.shop.id !== ITAD_FANATICAL_SHOP_ID)) {
+    fanAttempted = true;
+    fanJson = await fetchItadPricesPayload(numericId, country, [ITAD_FANATICAL_SHOP_ID]).catch(() => null);
+  }
+
+  const fanEntry = fanJson && fanJson.prices && fanJson.prices[key];
   const bundleSourceJson = allJson || fanJson;
   const bundleSourceEntry = allEntry || fanEntry;
   const bundles = (bundleSourceEntry || (bundleSourceJson && Array.isArray(bundleSourceJson.bundles)))
@@ -518,8 +537,11 @@ async function fetchFanaticalFromItad(appId, fallbackTitle = '', country = ITAD_
     }
   }
 
-  if (!deal && !bundles && !bestPrices) return null;
-  return { deal, bundles, bestPrices };
+  const complete = Boolean(allJson) && (!fanAttempted || Boolean(fanJson));
+  if (!deal && !bundles && !bestPrices) {
+    return complete ? { deal: null, bundles: null, bestPrices: null, complete: true } : null;
+  }
+  return { deal, bundles, bestPrices, complete };
 }
 
 async function handleFanaticalPriceRequest({ appId, cleanTitle, country = ITAD_DEFAULT_COUNTRY, currency = 3 }) {
@@ -550,7 +572,8 @@ async function handleFanaticalPriceRequest({ appId, cleanTitle, country = ITAD_D
 
   if (deal !== null || bundles !== null || bestPrices !== null) {
     const data = { deal, bundles, bestPrices };
-    await writeSessionTtlEntry(cacheKey, { data }, FANATICAL_CACHE_TTL_MS);
+    const ttlMs = (itadResult && itadResult.complete) ? FANATICAL_CACHE_TTL_MS : FANATICAL_PARTIAL_TTL_MS;
+    await writeSessionTtlEntry(cacheKey, { data }, ttlMs);
     return { success: true, data };
   }
 
@@ -650,10 +673,9 @@ async function fetchPriceByTitle(title, originalAppId, targetCurrency = 3) {
   if (!Array.isArray(games) || games.length === 0) return null;
 
   const normalizedTarget = SBT_ODS.normalizeTitle(title);
-  const matched = games.find((g) => {
-    if (originalAppId && g.steamAppID === String(originalAppId)) return true;
-    return SBT_ODS.normalizeTitle(g.external) === normalizedTarget;
-  });
+  const strAppId = originalAppId ? String(originalAppId) : '';
+  const matched = (strAppId && games.find((g) => g.steamAppID === strAppId))
+    || games.find((g) => (!g.steamAppID || (strAppId && g.steamAppID === strAppId)) && SBT_ODS.normalizeTitle(g.external) === normalizedTarget);
 
   if (!matched) return null;
   return await fetchDealDetails(matched.gameID, title, targetCurrency);
@@ -698,10 +720,21 @@ async function fetchDealDetails(gameID, fallbackTitle = '', targetCurrency = 3) 
 async function formatAmountForTarget(minorAmount, eCurrency, targetCurrency = 3, allowZero = false) {
   if (typeof minorAmount !== 'number' || (allowZero ? minorAmount < 0 : minorAmount <= 0)) return null;
   const sourceCurrency = Number(eCurrency) || Number(targetCurrency) || 3;
+  const target = Number(targetCurrency) || sourceCurrency;
 
-  if (sourceCurrency === 1 && Number(targetCurrency) === 3) {
-    const rate = await getUsdToEurRate();
-    return SBT_Utils.formatPriceMinorUnits(Math.round(minorAmount * rate), 3);
+  if (sourceCurrency !== target) {
+    const isoCodes = SBT_Utils.CURRENCY_ISO_CODES || { 1: 'USD', 2: 'GBP', 3: 'EUR' };
+    const sourceIso = isoCodes[sourceCurrency];
+    const targetIso = isoCodes[target];
+    if (sourceIso && targetIso) {
+      const rates = await getUsdRates();
+      const sourceRate = rates[sourceIso];
+      const targetRate = rates[targetIso];
+      if (typeof sourceRate === 'number' && sourceRate > 0 && typeof targetRate === 'number' && targetRate > 0) {
+        const converted = Math.round(minorAmount * (targetRate / sourceRate));
+        return SBT_Utils.formatPriceMinorUnits(converted, target);
+      }
+    }
   }
   return SBT_Utils.formatPriceMinorUnits(minorAmount, sourceCurrency);
 }
@@ -808,10 +841,12 @@ async function handleCardsAndBoosterRequest(
     let ttlMs = 0;
     if (boosterPrice && !boosterPrice.includes('(sell)') && data.totalCards > 0) {
       ttlMs = 6 * 60 * 60 * 1000;
+    } else if (boosterPrice && data.totalCards > 0) {
+      ttlMs = 30 * 60 * 1000;
     } else if (!hasTradingCardsInDom && !data.hasCards) {
       ttlMs = 30 * 60 * 1000;
-    } else if (data.hasCards && data.totalCards === 0) {
-      ttlMs = 5 * 60 * 1000;
+    } else if (data.hasCards) {
+      ttlMs = data.totalCards > 0 ? 15 * 60 * 1000 : 5 * 60 * 1000;
     }
 
     if (ttlMs > 0) {
@@ -867,7 +902,9 @@ async function fetchBoosterMarketPrice(marketHashName, country, targetCurrency) 
 
     const book = obRes.ok && obRes.data && obRes.data.success ? obRes.data.data : null;
     const bookCurrency = book ? Number(book.eCurrency) : 0;
-    const convertibleCurrency = bookCurrency === Number(targetCurrency) || (bookCurrency === 1 && Number(targetCurrency) === 3);
+    const isoCodes = SBT_Utils.CURRENCY_ISO_CODES || { 1: 'USD', 2: 'GBP', 3: 'EUR' };
+    const convertibleCurrency = bookCurrency === Number(targetCurrency)
+      || Boolean(isoCodes[bookCurrency] && isoCodes[Number(targetCurrency)]);
 
     if (book && (!bookCurrency || convertibleCurrency)) {
       const info = await buildBoosterInfoFromBook(book, targetCurrency);
@@ -947,115 +984,147 @@ async function handleAsfTestAndStatus() {
     throw new Error('HTTP ' + resp.status + hint);
   }
 
-  const json = await resp.json();
-  return { success: json.Success !== false, data: json.Result, message: json.Message };
+  const json = await resp.json().catch(() => null);
+  if (!json || json.Success === false) {
+    return { success: false, error: (json && json.Message) || 'Invalid ASF response' };
+  }
+  const resultMap = json.Result && typeof json.Result === 'object' ? json.Result : {};
+  const botData = resultMap[botName]
+    || Object.entries(resultMap).find(([k]) => k.toLowerCase() === botName.toLowerCase())?.[1]
+    || null;
+  if (!botData) {
+    return { success: false, error: 'Bot "' + botName + '" not found in ASF' };
+  }
+  return {
+    success: true,
+    data: json.Result,
+    message: json.Message,
+    botOnline: botData.IsConnectedAndLoggedOn !== false,
+    keepRunning: botData.KeepRunning !== false
+  };
 }
 
 async function handleGetStmBotsList() {
-  let botsList = [];
-  const cachedBots = await browser.storage.session.get('sbt_asf_stm_bots');
-  if (cachedBots.sbt_asf_stm_bots) {
-    botsList = cachedBots.sbt_asf_stm_bots;
-  } else {
-    const resp = await fetch('https://asf.justarchi.net/Api/Listing/Bots');
-    if (!resp.ok) throw new Error('Could not retrieve ASF STM bot list (HTTP ' + resp.status + ')');
-    const rawText = await resp.text();
-    const safeText = rawText.replace(/"SteamID"\s*:\s*(\d+)/g, '"SteamID":"$1"');
-    const json = JSON.parse(safeText);
-    botsList = (json.Result || []).filter((b) => b.MatchableTypes && b.MatchableTypes.includes(2));
-    await browser.storage.session.set({ sbt_asf_stm_bots: botsList });
+  const cached = await readSessionTtlEntry('sbt_asf_stm_bots_v2');
+  if (cached && Array.isArray(cached.bots)) {
+    return { success: true, bots: cached.bots };
   }
+
+  const resp = await fetch('https://asf.justarchi.net/Api/Listing/Bots');
+  if (!resp.ok) throw new Error('Could not retrieve ASF STM bot list (HTTP ' + resp.status + ')');
+  const rawText = await resp.text();
+  const safeText = rawText.replace(/"SteamID"\s*:\s*(\d+)/g, '"SteamID":"$1"');
+  const json = JSON.parse(safeText);
+  const botsList = (json.Result || []).filter((b) => b.MatchableTypes && b.MatchableTypes.includes(2));
+
+  await writeSessionTtlEntry('sbt_asf_stm_bots_v2', { bots: botsList }, STM_BOTS_CACHE_TTL_MS);
   return { success: true, bots: botsList };
 }
 
 // ──────────────────────────────────────────────
-// Shared Market Price Session Cache
+// Unified Bounded Session Cache (TTL + Memory Fallback)
 // ──────────────────────────────────────────────
 
 const SESSION_CACHE_STORAGE_KEY = 'sbt_gamecard_prices_v1';
 const SESSION_CACHE_MAX_ENTRIES = 500;
-let _memorySessionCache = {};
-let _sessionCacheQueue = Promise.resolve();
+const TTL_CACHE_STORAGE_KEY = 'sbt_ttl_cache_v1';
+const TTL_CACHE_MAX_ENTRIES = 250;
 
-async function readSessionCacheMap() {
+const _memoryBuckets = {};
+const _bucketQueues = {};
+
+async function readCacheBucket(bucketKey) {
   if (browser.storage && browser.storage.session) {
     try {
-      const stored = await browser.storage.session.get(SESSION_CACHE_STORAGE_KEY);
-      const map = stored && stored[SESSION_CACHE_STORAGE_KEY];
+      const stored = await browser.storage.session.get(bucketKey);
+      const map = stored && stored[bucketKey];
       if (map && typeof map === 'object') {
-        _memorySessionCache = map;
+        _memoryBuckets[bucketKey] = map;
         return map;
       }
     } catch (e) { /* fall back to memory */ }
   }
-  return _memorySessionCache;
+  return _memoryBuckets[bucketKey] || {};
 }
 
-async function writeSessionCacheMap(map) {
-  _memorySessionCache = map;
+async function writeCacheBucket(bucketKey, map) {
+  _memoryBuckets[bucketKey] = map;
   if (browser.storage && browser.storage.session) {
     try {
-      await browser.storage.session.set({ [SESSION_CACHE_STORAGE_KEY]: map });
+      await browser.storage.session.set({ [bucketKey]: map });
     } catch (e) { /* ignore quota errors */ }
   }
 }
 
-async function handleGetSessionPricesCache(keys) {
-  if (!Array.isArray(keys) || keys.length === 0) {
-    return { success: true, prices: {} };
-  }
-
-  const map = await readSessionCacheMap();
+async function getBucketEntries(bucketKey, keys) {
+  if (!Array.isArray(keys) || keys.length === 0) return {};
+  const map = await readCacheBucket(bucketKey);
   const now = Date.now();
-  const prices = {};
+  const result = {};
 
   for (const key of keys) {
     if (typeof key !== 'string' || !key) continue;
     const entry = map[key];
-    if (entry && entry.data && (!entry.expiresAt || now < entry.expiresAt)) {
-      prices[key] = entry.data;
+    if (entry && (!entry.expiresAt || now < entry.expiresAt)) {
+      result[key] = entry;
     }
   }
-
-  return { success: true, prices };
+  return result;
 }
 
-function handleSetSessionPriceCache(key, data, ttlMs) {
-  if (typeof key !== 'string' || !key || !data || typeof ttlMs !== 'number' || ttlMs <= 0) {
+function setBucketEntry(bucketKey, maxEntries, key, payload, ttlMs) {
+  if (typeof key !== 'string' || !key || !payload || typeof ttlMs !== 'number' || ttlMs <= 0) {
     return Promise.resolve({ success: false });
   }
 
-  const task = _sessionCacheQueue.then(async () => {
-    const existing = await readSessionCacheMap();
+  const prevQueue = _bucketQueues[bucketKey] || Promise.resolve();
+  const task = prevQueue.then(async () => {
+    const existing = await readCacheBucket(bucketKey);
     const now = Date.now();
     const pruned = {};
 
     for (const [k, entry] of Object.entries(existing)) {
-      if (entry && entry.data && (!entry.expiresAt || now < entry.expiresAt)) {
+      if (entry && (!entry.expiresAt || now < entry.expiresAt)) {
         pruned[k] = entry;
       }
     }
 
     pruned[key] = {
-      data,
+      ...payload,
       expiresAt: now + ttlMs
     };
 
     const entries = Object.entries(pruned);
-    if (entries.length > SESSION_CACHE_MAX_ENTRIES) {
+    if (entries.length > maxEntries) {
       entries.sort((a, b) => (a[1].expiresAt || 0) - (b[1].expiresAt || 0));
       const trimmed = {};
-      for (const [k, v] of entries.slice(entries.length - SESSION_CACHE_MAX_ENTRIES)) {
+      for (const [k, v] of entries.slice(entries.length - maxEntries)) {
         trimmed[k] = v;
       }
-      await writeSessionCacheMap(trimmed);
+      await writeCacheBucket(bucketKey, trimmed);
     } else {
-      await writeSessionCacheMap(pruned);
+      await writeCacheBucket(bucketKey, pruned);
     }
 
     return { success: true };
   });
 
-  _sessionCacheQueue = task.catch(() => {});
+  _bucketQueues[bucketKey] = task.catch(() => {});
   return task;
+}
+
+async function handleGetSessionPricesCache(keys) {
+  const entries = await getBucketEntries(SESSION_CACHE_STORAGE_KEY, keys);
+  const prices = {};
+  for (const [k, entry] of Object.entries(entries)) {
+    if (entry && entry.data) {
+      prices[k] = entry.data;
+    }
+  }
+  return { success: true, prices };
+}
+
+function handleSetSessionPriceCache(key, data, ttlMs) {
+  if (!data) return Promise.resolve({ success: false });
+  return setBucketEntry(SESSION_CACHE_STORAGE_KEY, SESSION_CACHE_MAX_ENTRIES, key, { data }, ttlMs);
 }

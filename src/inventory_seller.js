@@ -19,42 +19,36 @@ const SBT_PriceFetcher = (() => {
   const FALLBACK_DELAY_MS = 4000;
   const CACHE_TTL_OK_MS = 10 * 60 * 1000;
 
-  function makeItemKey(appid, marketHashName) {
-    return String(appid) + '_' + String(marketHashName);
+  function makeItemKey(appid, marketHashName, currency = 3, country = 'ES') {
+    return [appid, currency, country, marketHashName].join('_');
   }
 
   function normalizeResult(rawResult, fallbackCurrency = 3) {
     if (!rawResult) {
       return {
         lowestSellCents: 0,
-        lowestPriceCents: 0,
         medianPriceCents: 0,
-        effectivePriceCents: 0,
         highestBuyCents: 0,
         qtyAtLowest: null,
         totalListings: null,
         currency: fallbackCurrency,
-        raw: null,
         status: 'error',
-        source: 'error'
+        source: 'error',
+        orderbookRateLimited: false
       };
     }
 
     const lowest = rawResult.lowestSellCents ?? rawResult.lowestPriceCents ?? 0;
     const median = rawResult.medianPriceCents ?? 0;
-    const effective = lowest > 0 ? lowest : (median > 0 ? median : 0);
 
     return {
       lowestSellCents: lowest,
-      lowestPriceCents: lowest,
       medianPriceCents: median,
-      effectivePriceCents: effective,
       highestBuyCents: rawResult.highestBuyCents || 0,
       qtyAtLowest: rawResult.qtyAtLowest ?? null,
       totalListings: rawResult.totalListings ?? null,
       volume: rawResult.volume ?? null,
       currency: Number(rawResult.currency) || fallbackCurrency,
-      raw: rawResult.raw || { source: rawResult.source || 'market' },
       status: rawResult.status || 'ok',
       source: rawResult.source || 'orderbook',
       orderbookRateLimited: Boolean(rawResult.orderbookRateLimited)
@@ -71,13 +65,17 @@ const SBT_PriceFetcher = (() => {
       return { result: normalized, fromCache: true };
     }
 
+    const pageCfg = (typeof SBT_Utils.parseApplicationConfig === 'function')
+      ? SBT_Utils.parseApplicationConfig()
+      : null;
+
     const rawResult = await SBT_Utils.fetchUnifiedMarketPrice({
       appId: task.appid,
       marketHashName: task.marketHashName,
       country: task.country,
       language: task.language || 'english',
       expectedCurrency: task.currency,
-      loggedIn: true,
+      loggedIn: pageCfg ? pageCfg.loggedIn : true,
       credentials: 'include',
       rateLimitRetryDelayMs: 0
     });
@@ -91,7 +89,7 @@ const SBT_PriceFetcher = (() => {
   }
 
   async function fetchPrice(appid, marketHashName, currency = 3, country = 'ES', language = 'english') {
-    const key = makeItemKey(appid, marketHashName);
+    const key = makeItemKey(appid, marketHashName, currency, country);
     if (_cache.has(key)) {
       return _cache.get(key);
     }
@@ -177,12 +175,8 @@ const SBT_PriceFetcher = (() => {
     }
   }
 
-  function getCachedPrice(appid, marketHashName) {
-    return _cache.get(makeItemKey(appid, marketHashName)) || null;
-  }
-
-  function clearCache() {
-    _cache.clear();
+  function getCachedPrice(appid, marketHashName, currency = 3, country = 'ES') {
+    return _cache.get(makeItemKey(appid, marketHashName, currency, country)) || null;
   }
 
   function abortFetching() {
@@ -210,7 +204,6 @@ const SBT_PriceFetcher = (() => {
   return {
     fetchPrice,
     getCachedPrice,
-    clearCache,
     abortFetching,
     ORDERBOOK_DELAY_MS
   };

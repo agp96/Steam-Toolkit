@@ -16,6 +16,8 @@ const SBT_ASF = (() => {
 
   let _selectEl = null;
   let _resultsBoxEl = null;
+  let _isScanningBots = false;
+  let _abortScan = false;
 
   function buildAsfRow(badges) {
     const container = el('div', 'sbt-asf-container');
@@ -60,18 +62,30 @@ const SBT_ASF = (() => {
     });
 
     scanBtn.addEventListener('click', async () => {
-      const appId = select.value;
-      if (!appId) {
-        alert('Please select a game from the dropdown first.');
+      if (_isScanningBots) {
+        _abortScan = true;
+        scanBtn.textContent = '⏹ Stopping...';
         return;
       }
 
-      scanBtn.disabled = true;
-      scanBtn.textContent = '⏳ Searching (scanning bot batch)...';
+      const appId = select.value;
+      if (!appId) {
+        renderBotMatches(resultsBox, { success: false, error: 'Please select a game from the dropdown first.' });
+        return;
+      }
 
-      const res = await scanStmBotsForApp(appId, 5);
+      _isScanningBots = true;
+      _abortScan = false;
+      scanBtn.textContent = '⏹ Stop Scanning (0/5)';
 
-      scanBtn.disabled = false;
+      const res = await scanStmBotsForApp(appId, 5, (current, total) => {
+        if (!_abortScan) {
+          scanBtn.textContent = `⏹ Stop Scanning (${current}/${total})`;
+        }
+      });
+
+      _isScanningBots = false;
+      _abortScan = false;
       scanBtn.textContent = '🤖 Search / Scan +5 Bots';
 
       renderBotMatches(resultsBox, res);
@@ -94,14 +108,15 @@ const SBT_ASF = (() => {
     defaultOpt.value = '';
     select.appendChild(defaultOpt);
 
-    const uniqueGames = [];
-    const seen = new Set();
+    const byAppId = new Map();
     (badges || []).forEach((b) => {
-      if (b.appId && b.gameName && !seen.has(b.appId)) {
-        seen.add(b.appId);
-        uniqueGames.push(b);
+      if (!b.appId || !b.gameName) return;
+      const existing = byAppId.get(b.appId);
+      if (!existing || (existing.isFoil && !b.isFoil)) {
+        byAppId.set(b.appId, b);
       }
     });
+    const uniqueGames = Array.from(byAppId.values());
     uniqueGames.sort((a, b) => a.gameName.localeCompare(b.gameName));
 
     uniqueGames.forEach((b) => {
@@ -156,7 +171,7 @@ const SBT_ASF = (() => {
       }
 
       const invData = await invResp.json().catch(() => null);
-      if (!invData) {
+      if (!invData || invData.success === false || invData.success === 0 || invData.Error) {
         return { status: 'error', cardsByApp };
       }
 
@@ -188,7 +203,29 @@ const SBT_ASF = (() => {
     return { status: 'ok', cardsByApp };
   }
 
-  async function scanStmBotsForApp(targetAppId, maxBotsToScan) {
+  function pruneExpiredBots(botIndex, now) {
+    const expiredIds = [];
+    for (const [steamId, scannedAt] of Object.entries(botIndex.scannedBots || {})) {
+      if (!scannedAt || (now - scannedAt >= BOT_CACHE_TTL_MS)) {
+        expiredIds.push(steamId);
+      }
+    }
+    if (expiredIds.length === 0) return;
+    const expiredSet = new Set(expiredIds);
+    for (const id of expiredIds) {
+      delete botIndex.scannedBots[id];
+    }
+    for (const [app, list] of Object.entries(botIndex.byAppId || {})) {
+      const filtered = (list || []).filter((entry) => !expiredSet.has(String(entry.steamId)));
+      if (filtered.length > 0) {
+        botIndex.byAppId[app] = filtered;
+      } else {
+        delete botIndex.byAppId[app];
+      }
+    }
+  }
+
+  async function scanStmBotsForApp(targetAppId, maxBotsToScan, onProgress) {
     if (!targetAppId) return { success: false, error: 'Select a game (AppID)' };
 
     let botsList = [];
@@ -205,6 +242,7 @@ const SBT_ASF = (() => {
     const storedIndex = await browser.storage.local.get('sbt_bot_cards_index');
     const botIndex = storedIndex.sbt_bot_cards_index || { scannedBots: {}, byAppId: {} };
     const now = Date.now();
+    pruneExpiredBots(botIndex, now);
 
     const botsToScan = [];
     for (const bot of botsList) {
@@ -220,6 +258,9 @@ const SBT_ASF = (() => {
     let rateLimited = false;
 
     for (let i = 0; i < botsToScan.length; i++) {
+      if (_abortScan) break;
+      if (onProgress) onProgress(i + 1, botsToScan.length);
+
       const bot = botsToScan[i];
       const steamId = String(bot.SteamID);
 
@@ -257,7 +298,7 @@ const SBT_ASF = (() => {
         }
       } catch (e) { /* continue with next bot */ }
 
-      if (i < botsToScan.length - 1) {
+      if (i < botsToScan.length - 1 && !_abortScan) {
         await SBT_Utils.delay(BOT_REQUEST_DELAY_MS);
       }
     }
@@ -284,8 +325,11 @@ const SBT_ASF = (() => {
     }
     const res = await browser.runtime.sendMessage({ action: 'SBT_ASF_TEST_AND_STATUS' });
     if (res && res.success) {
-      btn.textContent = '🟢 ASF Connected';
-      btn.title = 'Connected to ASF IPC';
+      const online = res.botOnline !== false;
+      btn.textContent = online ? '🟢 ASF Connected' : '🟡 ASF Bot Offline';
+      btn.title = online
+        ? 'Connected to ASF IPC (bot logged on to Steam)'
+        : 'ASF IPC reachable, but configured bot is not logged on to Steam';
       btn.classList.add('sbt-btn-active');
     } else {
       btn.textContent = '🔴 ASF Offline (Config)';
@@ -356,8 +400,16 @@ const SBT_ASF = (() => {
     const cfg = stored.sbt_asf_config || { ipcUrl: 'http://127.0.0.1:1242', ipcPassword: '', botName: 'ASF' };
 
     const overlay = el('div', 'sbt-modal-overlay sbt-visible sbt-asf-modal');
+    let detachEsc = () => {};
+    const close = () => {
+      detachEsc();
+      overlay.remove();
+    };
+    if (typeof SBT_Utils.attachModalEscape === 'function') {
+      detachEsc = SBT_Utils.attachModalEscape(overlay, close);
+    }
     overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) overlay.remove();
+      if (e.target === overlay) close();
     });
 
     const modal = el('div', 'sbt-modal');
@@ -382,19 +434,28 @@ const SBT_ASF = (() => {
 
     const actions = el('div', 'sbt-modal-actions');
     const cancelBtn = el('button', 'sbt-btn sbt-btn-cancel', 'Cancel');
-    cancelBtn.addEventListener('click', () => overlay.remove());
+    cancelBtn.addEventListener('click', close);
 
     const saveBtn = el('button', 'sbt-btn sbt-btn-craft', 'Save & Test');
     saveBtn.addEventListener('click', async () => {
-      await browser.storage.local.set({
-        sbt_asf_config: {
-          ipcUrl: urlField.input.value.trim(),
-          ipcPassword: passField.input.value.trim(),
-          botName: botField.input.value.trim() || 'ASF'
-        }
-      });
-      await updateAsfButtonState(statusBtn);
-      overlay.remove();
+      saveBtn.disabled = true;
+      cancelBtn.disabled = true;
+      saveBtn.textContent = '⏳ Testing...';
+      try {
+        await browser.storage.local.set({
+          sbt_asf_config: {
+            ipcUrl: urlField.input.value.trim(),
+            ipcPassword: passField.input.value.trim(),
+            botName: botField.input.value.trim() || 'ASF'
+          }
+        });
+        await updateAsfButtonState(statusBtn);
+        close();
+      } catch (err) {
+        saveBtn.disabled = false;
+        cancelBtn.disabled = false;
+        saveBtn.textContent = 'Save & Test';
+      }
     });
 
     actions.append(cancelBtn, saveBtn);

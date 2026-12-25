@@ -23,15 +23,7 @@ const SBT_Booster = (() => {
     const bonusTiers = Math.floor(level / 10);
     const bonusPercent = bonusTiers * 20;
     const multiplier = 1 + (bonusPercent / 100);
-
-    let description;
-    if (bonusPercent === 0) {
-      description = 'Base drop rate (no bonus)';
-    } else {
-      description = `+${bonusPercent}% bonus (${multiplier.toFixed(1)}x base rate)`;
-    }
-
-    return { multiplier, bonusPercent, description };
+    return { multiplier, bonusPercent };
   }
 
   /**

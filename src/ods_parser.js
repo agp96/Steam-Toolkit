@@ -34,12 +34,25 @@ const SBT_ODS = (() => {
     'gog galaxy': 'GOG'
   };
 
+  const ROMAN_NUMERALS = {
+    ii: '2', iii: '3', iv: '4', v: '5', vi: '6',
+    vii: '7', viii: '8', ix: '9', x: '10', xi: '11', xii: '12'
+  };
+
+  const SAFE_PREFIX_SUFFIX_WORDS = new Set([
+    'edition', 'collection', 'bundle', 'pack', 'pass', 'cut', 'directors',
+    'complete', 'deluxe', 'ultimate', 'standard', 'gold', 'platinum', 'silver',
+    'definitive', 'enhanced', 'special', 'premium', 'legacy', 'anniversary',
+    'goty', 'remastered', 'remake', 'redux', 'extended', 'digital', 'collectors',
+    'hd', 'year', 'one', 'season', 'pc'
+  ]);
+
   /**
    * Normalizador robusto de títulos de videojuegos:
    * - Elimina acentos y diacríticos.
    * - Expande siglas universales (GTA -> grand theft auto, COD -> call of duty, etc.).
-   * - Unifica números romanos básicos (V -> 5, IV -> 4, etc.) omitiendo la primera palabra.
-   * - Suprime palabras de versión, remaster o edición (Enhanced, Definitive, Remastered, GOTY, Deluxe...).
+   * - Unifica números romanos (II..XII -> 2..12) omitiendo la primera palabra.
+   * - Suprime sufijos de edición/remaster explícitos sin mutilar títulos base (p. ej. Hogwarts Legacy).
    * - Quita artículos iniciales (the, a, el, la...).
    */
   function normalizeTitle(str) {
@@ -49,8 +62,9 @@ const SBT_ODS = (() => {
     // 1. Quitar acentos
     text = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-    // 2. Limpiar caracteres de puntuación y símbolos
-    text = text.replace(/[®™©:’'.,\-!?_#+/\\()\[\]{}|~*]/g, ' ');
+    // 2. Unificar "&" y limpiar caracteres de puntuación y símbolos
+    text = text.replace(/&/g, ' and ');
+    text = text.replace(/[®™©:’'"\u2013\u2014.,\-!?_#+/\\()\[\]{}|~*]/g, ' ');
 
     // 3. Expandir acrónimos habituales
     text = text.replace(/\bgta\s*([0-9ivx]+)?\b/gi, (m, num) => {
@@ -64,23 +78,22 @@ const SBT_ODS = (() => {
     text = text.trim();
     const words = text.split(/\s+/);
     for (let i = 1; i < words.length; i++) {
-      if (words[i] === 'vi') words[i] = '6';
-      else if (words[i] === 'v') words[i] = '5';
-      else if (words[i] === 'iv') words[i] = '4';
-      else if (words[i] === 'iii') words[i] = '3';
-      else if (words[i] === 'ii') words[i] = '2';
+      if (ROMAN_NUMERALS[words[i]]) {
+        words[i] = ROMAN_NUMERALS[words[i]];
+      }
     }
     text = words.join(' ');
 
     // 5. Eliminar sufijos comerciales, de reedición o subtítulos de versión
     const noiseWords = [
-      'enhanced edition', 'enhanced', 'definitive edition', 'definitive',
-      'remastered edition', 'remastered', 'remake', 'goty edition', 'goty',
-      'game of the year edition', 'game of the year', 'deluxe edition', 'deluxe',
-      'collector s edition', 'collectors edition', 'standard edition', 'digital deluxe edition',
-      'ultimate edition', 'complete edition', 'complete collection', 'anniversary edition',
+      'game of the year edition', 'game of the year', 'goty edition', 'goty',
+      'collector s edition', 'collectors edition', 'digital deluxe edition',
+      'director s cut', 'directors cut',
+      'enhanced edition', 'definitive edition', 'remastered edition',
+      'deluxe edition', 'standard edition', 'ultimate edition',
+      'complete edition', 'complete collection', 'anniversary edition',
       'special edition', 'premium edition', 'legacy edition', 'gold edition',
-      'director s cut', 'directors cut'
+      'remastered', 'remake'
     ];
 
     for (const noise of noiseWords) {
@@ -127,13 +140,14 @@ const SBT_ODS = (() => {
       totalEntries++;
     }
 
-    for (const table of tables) {
+    for (let t = 0; t < tables.length; t++) {
+      const table = tables[t];
       const rowNodes = table.getElementsByTagNameNS('urn:oasis:names:tc:opendocument:xmlns:table:1.0', 'table-row');
       // Estado dinámico de las secciones multi-plataforma:
       // Columna 11 (L) inicia tras las estadísticas cuando aparece su primer encabezado ('Rockstar')
       let activePlat11 = null;
-      // Columna 15 (P) inicia en 'Indiegala' y cambia a 'GOG' cuando encuentra el encabezado 'GOG'
-      let activePlat15 = 'Indiegala';
+      // Columna 15 (P) inicia en 'Indiegala' en la hoja principal (o si aparece cabecera) y cambia a 'GOG' al detectar 'GOG'
+      let activePlat15 = t === 0 ? 'Indiegala' : null;
 
       for (let r = 0; r < rowNodes.length; r++) {
         const rowEl = rowNodes[r];
@@ -244,14 +258,21 @@ const SBT_ODS = (() => {
     const minEocdOffset = Math.max(0, buffer.byteLength - 65557);
     for (let i = buffer.byteLength - 22; i >= minEocdOffset; i--) {
       if (view.getUint32(i, true) === 0x06054b50) {
-        eocdOffset = i;
-        break;
+        const commentLen = view.getUint16(i + 20, true);
+        if (i + 22 + commentLen === buffer.byteLength) {
+          eocdOffset = i;
+          break;
+        }
+        if (eocdOffset === -1) eocdOffset = i;
       }
     }
     if (eocdOffset === -1) throw new Error('Invalid ODS file.');
 
     const cdEntries = view.getUint16(eocdOffset + 10, true);
     let cdOffset = view.getUint32(eocdOffset + 16, true);
+    if (cdEntries === 0xffff || cdOffset === 0xffffffff) {
+      throw new Error('Zip64 .ods files are not supported.');
+    }
 
     for (let e = 0; e < cdEntries; e++) {
       if (cdOffset + 46 > buffer.byteLength) break;
@@ -333,7 +354,7 @@ const SBT_ODS = (() => {
       };
     }
 
-    // 2. Coincidencias cruzadas (por si en una columna se guardó con subtítulo o variación)
+    // 2. Coincidencias por prefijo/subtítulo (solo títulos multi-palabra para evitar colisiones de franquicia)
     const matchedPlatforms = new Set();
     let bestOriginalTitle = '';
     let found = false;
@@ -345,14 +366,20 @@ const SBT_ODS = (() => {
       if (key.length >= 6 && cleanQuery.length >= 6) {
         const shorter = key.length <= cleanQuery.length ? key : cleanQuery;
         const longer = key.length <= cleanQuery.length ? cleanQuery : key;
-        const escapedShorter = shorter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const boundaryRegex = new RegExp('(^|\\s)' + escapedShorter + '(\\s|$)', 'i');
+        if (shorter.split(/\s+/).length < 2) continue;
 
-        if (boundaryRegex.test(longer)) {
+        if (longer.startsWith(shorter + ' ')) {
           // Rechazar coincidencias parciales con secuencias numéricas o flags VR distintos
           const keyNums = (key.match(/\d+/g) || []).sort().join(',');
           if (queryNums !== keyNums) continue;
           if (queryHasVr !== /\bvr\b/.test(key)) continue;
+
+          // Evitar falsos positivos entre juego base y spin-off sin número (ej. Hollow Knight -> Silksong)
+          const tail = longer.slice(shorter.length).trim();
+          const tailWords = tail.split(/\s+/);
+          const hasSafeEditionTail = tailWords.every((w) => SAFE_PREFIX_SUFFIX_WORDS.has(w));
+          const hasSequelNumberInShorter = /\d/.test(shorter);
+          if (!hasSafeEditionTail && !hasSequelNumberInShorter) continue;
 
           gamesMap[key].platforms.forEach(p => matchedPlatforms.add(p));
           if (!bestOriginalTitle) bestOriginalTitle = gamesMap[key].originalTitle;

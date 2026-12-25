@@ -486,19 +486,6 @@
   z-index: 20;
 }
 
-.sbt-inv-toolbar-brand {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-  font-size: 13px;
-  color: var(--sbt-text-bright);
-}
-
-.sbt-inv-toolbar-icon {
-  color: var(--sbt-accent);
-}
-
 .sbt-inv-toolbar-actions {
   display: flex;
   align-items: center;
@@ -548,6 +535,12 @@
 .sbt-sell-loading-note {
   margin-left: auto;
   color: var(--sbt-accent);
+}
+
+.sbt-inv-notice {
+  font-size: 11px;
+  color: var(--sbt-error);
+  font-weight: 500;
 }
 
 /* Selection Mode visual cues on Steam items */
@@ -947,7 +940,8 @@ a.sbt-best-low:hover {
   padding: 8px 7px;
 }
 
-.sbt-store-meta-row {
+.sbt-store-meta-row,
+.sbt-fanatical-bottom-row {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -958,13 +952,7 @@ a.sbt-best-low:hover {
 }
 
 .sbt-fanatical-bottom-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
   gap: 3px 5px;
-  min-width: 0;
-  line-height: 1.2;
 }
 
 .sbt-store-divider {
@@ -1072,10 +1060,6 @@ a.sbt-bundle-status:hover {
   gap: 2px 4px;
   min-width: 0;
   line-height: 1.2;
-}
-
-.sbt-status-owned {
-  color: var(--sbt-price) !important;
 }
 
 .sbt-ods-tags {
@@ -1260,6 +1244,8 @@ a.sbt-bundle-status:hover {
   line-height: 1.25;
   color: var(--sbt-text);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sbt-cards-yes {
@@ -1335,9 +1321,28 @@ a.sbt-oc-score:hover {
   color: var(--sbt-text-bright);
 }
 
+@media (max-width: 920px) {
+  .sbt-store-panel {
+    flex-wrap: wrap;
+  }
+  .sbt-store-divider {
+    display: none;
+  }
+  .sbt-store-col {
+    flex: 1 1 110px;
+  }
+  .sbt-store-col-ods {
+    flex: 1 1 180px;
+  }
+}
+
 @media (max-width: 700px) {
   .sbt-store-panel {
     flex-direction: column;
+  }
+  .sbt-store-col,
+  .sbt-store-col-ods {
+    flex: 1 1 auto;
   }
   .sbt-store-col-best,
   .sbt-store-col-fanatical,
@@ -1358,6 +1363,7 @@ a.sbt-oc-score:hover {
     white-space: normal;
   }
   .sbt-store-divider {
+    display: block;
     height: 1px;
     width: 100%;
   }

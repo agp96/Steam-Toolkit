@@ -11,6 +11,7 @@
 
   let _bridgeData = {
     sessionId: null,
+    viewerSteamId: null,
     country: 'ES',
     language: 'spanish',
     walletInfo: { wallet_currency: 3 },
@@ -21,7 +22,9 @@
   const _itemDictByAssetId = new Map();
   const _selectedItemsMap = new Map(); // assetid -> item snapshot
   let _isSelectMode = false;
+  let _ownInventory = true;
   let _lastClickedHolder = null;
+  let _syncDebounceTimer = null;
 
   function requestBridgeData() {
     return new Promise((resolve) => {
@@ -49,17 +52,56 @@
     });
   }
 
+  function isOwnInventory(data) {
+    if (!data || !data.sessionId) return false;
+    const pageCfg = (typeof SBT_Utils.parseApplicationConfig === 'function')
+      ? SBT_Utils.parseApplicationConfig()
+      : null;
+    const viewerId = data.viewerSteamId || (pageCfg && pageCfg.steamId) || null;
+    const ownerId = data.activeInventory && data.activeInventory.steamid;
+    if (!viewerId) return false;
+    if (ownerId && String(ownerId) !== String(viewerId)) return false;
+    return true;
+  }
+
+  function disableForForeignInventory() {
+    _ownInventory = false;
+    _isSelectMode = false;
+    const invContainer = document.querySelector('#inventories');
+    if (invContainer) invContainer.classList.remove('sbt-selection-mode-active');
+    handleDeselectAll();
+    const toolbar = document.querySelector('.sbt-inv-toolbar');
+    if (toolbar) toolbar.remove();
+  }
+
   async function syncInventoryData() {
     const data = await requestBridgeData();
-    if (data && Array.isArray(data.items)) {
+    if (!data || !Array.isArray(data.items)) return false;
+
+    const hasOwnershipSignal = Boolean(data.activeInventory || data.viewerSteamId || data.sessionId === null);
+    if (hasOwnershipSignal && !isOwnInventory(data)) {
       _bridgeData = data;
-      data.items.forEach((item) => {
-        _itemDictByAssetId.set(String(item.assetid), item);
-        if (_selectedItemsMap.has(String(item.assetid))) {
-          _selectedItemsMap.set(String(item.assetid), item);
-        }
-      });
+      disableForForeignInventory();
+      return false;
     }
+
+    if (isOwnInventory(data)) {
+      _ownInventory = true;
+    }
+    _bridgeData = data;
+    data.items.forEach((item) => {
+      const id = String(item.assetid);
+      const existing = _itemDictByAssetId.get(id);
+      // Avoid overwriting a previously resolved item name with an incomplete snapshot
+      const merged = (existing && !item.market_hash_name && existing.market_hash_name)
+        ? { ...existing, ...item, name: existing.name, market_hash_name: existing.market_hash_name }
+        : item;
+      _itemDictByAssetId.set(id, merged);
+      if (_selectedItemsMap.has(id)) {
+        _selectedItemsMap.set(id, merged);
+      }
+    });
+    return _ownInventory;
   }
 
   function extractAssetInfoFromElement(elem) {
@@ -78,9 +120,8 @@
   }
 
   function getAllVisibleItemHolders() {
-    const activeInvDiv = document.querySelector('.inventory_ctn:not([style*="display: none"])') || document.querySelector('#inventories');
-    if (!activeInvDiv) return [];
-    return Array.from(activeInvDiv.querySelectorAll('.itemHolder')).filter((h) => {
+    const root = document.querySelector('#inventories') || document;
+    return Array.from(root.querySelectorAll('.itemHolder')).filter((h) => {
       return h.offsetParent !== null && h.querySelector('.item');
     });
   }
@@ -94,6 +135,9 @@
 
     if (targetState) {
       const existingItem = _itemDictByAssetId.get(info.assetid);
+      if (existingItem && (existingItem.marketable === false || existingItem.marketable === 0)) {
+        return;
+      }
       const itemSnapshot = existingItem || {
         assetid: info.assetid,
         appid: info.appid,
@@ -184,28 +228,47 @@
   }
 
   async function handleOpenModal() {
-    await syncInventoryData();
-    if (_selectedItemsMap.size === 0) return;
+    const allowed = await syncInventoryData();
+    if (!allowed || !_ownInventory || _selectedItemsMap.size === 0) return;
 
     const selectedList = [];
+    let incompleteCount = 0;
     _selectedItemsMap.forEach((storedItem, assetid) => {
       const item = _itemDictByAssetId.get(assetid) || storedItem;
-      if (!item || item.marketable === false || item.marketable === 0 || !item.market_hash_name) {
+      if (!item) return;
+      if (!item.market_hash_name) {
+        if (item.marketable !== false && item.marketable !== 0) incompleteCount++;
+        return;
+      }
+      if (item.marketable === false || item.marketable === 0) {
         return;
       }
       selectedList.push({ ...item });
     });
 
     if (selectedList.length === 0) {
-      alert('None of the selected items are marketable.');
+      SBT_InventoryUI.showToolbarNotice(
+        incompleteCount > 0
+          ? 'Selected items are still loading details from Steam. Wait a moment and try again.'
+          : 'None of the selected items are marketable.'
+      );
       return;
     }
 
     let modalAborted = false;
 
+    const country = _bridgeData.country || _bridgeData.walletInfo?.wallet_country || 'ES';
+    const currency = _bridgeData.walletInfo?.wallet_currency || SBT_Utils.inferCurrencyFromCountry(country);
+    const language = _bridgeData.language || 'english';
+    const modalWalletInfo = {
+      ...(_bridgeData.walletInfo || {}),
+      wallet_country: country,
+      wallet_currency: currency
+    };
+
     const modalController = SBT_InventoryUI.showSellModal(
       selectedList,
-      _bridgeData.walletInfo,
+      modalWalletInfo,
       {
         onClose: () => {
           modalAborted = true;
@@ -228,12 +291,10 @@
       }
     }
 
-    const country = _bridgeData.country || _bridgeData.walletInfo?.wallet_country || 'ES';
-    const currency = _bridgeData.walletInfo?.wallet_currency || SBT_Utils.inferCurrencyFromCountry(country);
-    const language = _bridgeData.language || 'english';
     const targets = Array.from(uniqueTargets.values());
 
     (async () => {
+      let hitRateLimit = false;
       for (let i = 0; i < targets.length; i++) {
         if (modalAborted) break;
         const target = targets[i];
@@ -253,6 +314,7 @@
         }
 
         if (priceData && priceData.status === 'rate_limited') {
+          hitRateLimit = true;
           modalAborted = true;
           SBT_PriceFetcher.abortFetching();
           for (let j = i + 1; j < targets.length; j++) {
@@ -260,7 +322,7 @@
             if (modalController) {
               modalController.setRowPriceData(rem.appid, rem.marketHashName, {
                 status: 'rate_limited',
-                lowestPriceCents: 0,
+                lowestSellCents: 0,
                 medianPriceCents: 0
               });
             }
@@ -268,13 +330,19 @@
           break;
         }
       }
+      if (modalController && typeof modalController.markFetchingDone === 'function') {
+        modalController.markFetchingDone(hitRateLimit);
+      }
     })();
   }
 
   async function executeMassSale(activeRows, callbacks) {
     const sessionId = _bridgeData.sessionId;
     if (!sessionId) {
-      alert('Could not find a valid Steam Session ID.');
+      if (callbacks && typeof callbacks.onComplete === 'function') {
+        callbacks.onComplete({ total: activeRows.length, succeeded: 0, failed: activeRows.length, error: 'Missing Steam Session ID' });
+      }
+      SBT_InventoryUI.showToolbarNotice('Could not find a valid Steam Session ID.');
       return;
     }
 
@@ -304,6 +372,7 @@
   }
 
   function initToolbar() {
+    if (!_ownInventory) return;
     const parent = document.querySelector('#inventory_pagecontrols') ||
                    document.querySelector('#inventories') ||
                    document.querySelector('.inventory_page_right');
@@ -325,20 +394,86 @@
     invWrapper.addEventListener('click', handleInventoryClickCapture, true);
   }
 
-  function init() {
-    setupCaptureListener();
-    initToolbar();
-    syncInventoryData();
+  function isOwnInventoryUrl(pageCfg) {
+    const path = window.location.pathname || '';
+    if (path.startsWith('/my/')) return true;
 
-    const observer = new MutationObserver(() => {
-      if (!document.querySelector('.sbt-inv-toolbar')) {
+    const profileMatch = path.match(/\/profiles\/(\d+)\/inventory/);
+    if (profileMatch && pageCfg && pageCfg.steamId) {
+      return profileMatch[1] === String(pageCfg.steamId);
+    }
+
+    const customMatch = path.match(/\/id\/([^/?#]+)\/inventory/);
+    if (customMatch) {
+      const avatarLink = document.querySelector('#global_actions a.user_avatar[href], #account_dropdown a[href*="/id/"]');
+      const ownHref = avatarLink ? (avatarLink.getAttribute('href') || avatarLink.href || '') : '';
+      const ownCustom = ownHref.match(/\/id\/([^/?#]+)/);
+      if (ownCustom) {
+        return ownCustom[1].toLowerCase() === customMatch[1].toLowerCase();
+      }
+    }
+    return true;
+  }
+
+  function isOnlyOwnToolbarMutation(mutations) {
+    return mutations.every((m) => {
+      if (m.type !== 'childList') return false;
+      const nodes = [...m.addedNodes, ...m.removedNodes];
+      return nodes.length > 0 && nodes.every((n) => n.nodeType === 1 && n.classList.contains('sbt-inv-toolbar'));
+    });
+  }
+
+  function scheduleSyncAndToolbar() {
+    if (_syncDebounceTimer !== null) clearTimeout(_syncDebounceTimer);
+    _syncDebounceTimer = setTimeout(async () => {
+      _syncDebounceTimer = null;
+      const own = await syncInventoryData();
+      if (own && !document.querySelector('.sbt-inv-toolbar')) {
         initToolbar();
       }
-      syncInventoryData();
+    }, 150);
+  }
+
+  async function init() {
+    const pageCfg = (typeof SBT_Utils.parseApplicationConfig === 'function')
+      ? SBT_Utils.parseApplicationConfig()
+      : null;
+    if (pageCfg && pageCfg.loggedIn === false) return;
+    if (!isOwnInventoryUrl(pageCfg)) {
+      _ownInventory = false;
+      return;
+    }
+
+    setupCaptureListener();
+    const own = await syncInventoryData();
+    if (own) {
+      initToolbar();
+    }
+
+    const observer = new MutationObserver((mutations) => {
+      if (isOnlyOwnToolbarMutation(mutations)) return;
+      if (_ownInventory && !document.querySelector('.sbt-inv-toolbar')) {
+        initToolbar();
+      }
+      scheduleSyncAndToolbar();
     });
 
-    const targetNode = document.querySelector('#inventories') || document.body;
-    observer.observe(targetNode, { childList: true, subtree: false });
+    const inventoriesNode = document.querySelector('#inventories');
+    const controlsNode = document.querySelector('#inventory_pagecontrols');
+    if (inventoriesNode) {
+      observer.observe(inventoriesNode, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['style']
+      });
+    }
+    if (controlsNode && controlsNode !== inventoriesNode) {
+      observer.observe(controlsNode, { childList: true, subtree: false });
+    }
+    if (!inventoriesNode && !controlsNode) {
+      observer.observe(document.body, { childList: true, subtree: false });
+    }
   }
 
   if (document.readyState === 'loading') {

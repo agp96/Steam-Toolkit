@@ -425,7 +425,7 @@
   function updateCardPriceUI(card, priceData, context) {
     card.priceData = priceData;
     const currency = (priceData && priceData.currency) || context.expectedCurrency;
-    const lowestCents = (priceData && (priceData.lowestSellCents || priceData.lowestPriceCents)) || 0;
+    const lowestCents = (priceData && (priceData.lowestSellCents ?? priceData.lowestPriceCents)) || 0;
     const formatted = (priceData && priceData.status === 'ok' && lowestCents > 0)
       ? SBT_Utils.formatPriceMinorUnits(lowestCents, currency)
       : null;
@@ -468,7 +468,7 @@
     container.appendChild(el('span', 'sbt-gc-summary-total', (summary.allPriced ? '' : '\u2265 ') + summary.formattedTotal));
   }
 
-  function updateSummaryUI(cards, isLoading, processedCount, context) {
+  function updateSummaryUI(cards, isLoading, processedCount, context, hitRateLimit = false) {
     if (!_summaryElements) return;
     const { statusSpan, refreshBtn } = _summaryElements;
 
@@ -483,7 +483,7 @@
 
     const allSummary = summarizeCardSubset(cards, context);
     const missingCards = cards.filter((c) => c.isMissing);
-    const rateLimited = cards.some((c) => c.priceData && c.priceData.status === 'rate_limited');
+    const rateLimited = hitRateLimit || cards.some((c) => c.priceData && c.priceData.status === 'rate_limited');
 
     if (allSummary.pricedCount === 0) {
       statusSpan.textContent = rateLimited
@@ -525,6 +525,7 @@
   async function runPriceLoad(cards, context, { forceRefresh = false } = {}) {
     const runId = ++_activeRunId;
     let processedCount = 0;
+    let hitRateLimit = false;
 
     cards.forEach((card) => {
       card.priceData = null;
@@ -576,6 +577,7 @@
       }
 
       if (priceData.status === 'rate_limited') {
+        hitRateLimit = true;
         for (let j = i + 1; j < toFetch.length; j++) {
           if (!toFetch[j].fallbackData) {
             updateCardPriceUI(toFetch[j].card, {
@@ -589,7 +591,7 @@
         break;
       }
 
-      updateSummaryUI(cards, i < toFetch.length - 1, processedCount, context);
+      updateSummaryUI(cards, i < toFetch.length - 1, processedCount, context, hitRateLimit);
 
       if (i < toFetch.length - 1) {
         const waitMs = (priceData.source === 'orderbook' && !priceData.orderbookRateLimited)
@@ -600,7 +602,7 @@
     }
 
     if (runId !== _activeRunId) return;
-    updateSummaryUI(cards, false, cards.length, context);
+    updateSummaryUI(cards, false, cards.length, context, hitRateLimit);
   }
 
   async function init() {

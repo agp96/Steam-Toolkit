@@ -77,8 +77,7 @@ const SBT_Parser = (() => {
       const rowTextLower = rowText.toLowerCase();
       if (row.querySelector('a[href*="border=1"]')
           || rowTextLower.includes('foil badge')
-          || rowTextLower.includes('insignia reflectante')
-          || rowTextLower.includes('reflectante')) {
+          || rowTextLower.includes('insignia reflectante')) {
         badge.isFoil = true;
       }
 
@@ -112,7 +111,7 @@ const SBT_Parser = (() => {
       // Cards collected — search multiple selectors and formats
       const cardSelectors = [
         '.progress_info_bold', '.badge_info_description', '.badge_progress_info',
-        '.badge_card_set_text', '.badge_info', '.badge_title_stats', '.badge_title'
+        '.badge_card_set_text', '.badge_info', '.badge_title_stats'
       ];
       for (const sel of cardSelectors) {
         const cardEls = row.querySelectorAll(sel);
@@ -193,13 +192,7 @@ const SBT_Parser = (() => {
    * @returns {object[]}
    */
   function parseAllBadges() {
-    const rows = document.querySelectorAll('.badge_row');
-    const badges = [];
-    rows.forEach(row => {
-      const parsed = parseBadgeRow(row);
-      if (parsed && parsed.gameName) badges.push(parsed);
-    });
-    return badges;
+    return parseBadgesFromDoc(document);
   }
 
   /**
@@ -555,11 +548,9 @@ const SBT_Parser = (() => {
   /**
    * Fetches and parses ALL badge pages (not just the current one).
    * Handles starting from any page (e.g. ?p=3) correctly.
-   * @param {Function} onProgress - Optional callback(currentPage, totalPages)
    * @returns {Promise<object[]>} All badges from all pages
    */
-  async function fetchAllBadges(onProgress) {
-    const baseUrl = window.location.origin + window.location.pathname;
+  async function fetchAllBadges() {
     const pagination = parsePagination();
     const currentPage = pagination.currentPage;
 
@@ -576,17 +567,20 @@ const SBT_Parser = (() => {
     const fetchedPages = new Set();
     fetchedPages.add(currentPage);
     const allBadges = [...currentPageBadges];
-    let pagesProcessed = 1;
-
-    if (onProgress) onProgress(pagesProcessed, totalPages);
+    let failedPages = 0;
 
     // Fetch all other pages in bounded parallel waves (re-checking if totalPages grows)
     async function fetchSinglePage(p) {
       try {
-        const response = await fetch(baseUrl + '?p=' + p, {
+        const pageUrl = new URL(window.location.href);
+        pageUrl.searchParams.set('p', String(p));
+        const response = await fetch(pageUrl.toString(), {
           credentials: 'include'
         });
-        if (!response.ok) return;
+        if (!response.ok) {
+          failedPages++;
+          return;
+        }
 
         const html = await response.text();
         const parser = new DOMParser();
@@ -599,10 +593,8 @@ const SBT_Parser = (() => {
 
         const pageBadges = parseBadgesFromDoc(doc);
         allBadges.push(...pageBadges);
-
-        pagesProcessed++;
-        if (onProgress) onProgress(pagesProcessed, totalPages);
       } catch (err) {
+        failedPages++;
         console.error('[SBT] Error fetching page ' + p + ':', err);
       }
     }
@@ -633,6 +625,10 @@ const SBT_Parser = (() => {
       await Promise.all(workers);
     }
 
+    Object.defineProperty(allBadges, 'failedPages', {
+      value: failedPages,
+      enumerable: false
+    });
     return allBadges;
   }
 
@@ -642,11 +638,9 @@ const SBT_Parser = (() => {
     fetchAllBadges,
     parseUserLevel,
     parseTotalXP,
-    parseXPProgress,
     parseSessionId,
     parseUserId,
     isOwnProfile,
-    parsePagination,
     fetchBoosterEligibleGames
   };
 })();

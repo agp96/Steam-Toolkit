@@ -51,6 +51,19 @@ const SBT_Utils = (() => {
     41: 'UYU$'     // UYU
   };
 
+  const CURRENCY_ISO_CODES = {
+    1: 'USD', 2: 'GBP', 3: 'EUR', 4: 'CHF', 5: 'RUB', 6: 'PLN', 7: 'BRL',
+    8: 'JPY', 9: 'NOK', 10: 'IDR', 11: 'MYR', 12: 'PHP', 13: 'SGD', 14: 'THB',
+    15: 'VND', 16: 'KRW', 17: 'TRY', 18: 'UAH', 19: 'MXN', 20: 'CAD', 21: 'AUD',
+    22: 'NZD', 23: 'CNY', 24: 'INR', 25: 'CLP', 26: 'PEN', 27: 'COP', 28: 'ZAR',
+    29: 'HKD', 30: 'TWD', 31: 'SAR', 32: 'AED', 34: 'ARS', 35: 'ILS', 37: 'KZT',
+    38: 'KWD', 39: 'QAR', 40: 'CRC', 41: 'UYU'
+  };
+
+  const ISO_TO_CURRENCY = Object.fromEntries(
+    Object.entries(CURRENCY_ISO_CODES).map(([code, iso]) => [iso, Number(code)])
+  );
+
   const DEFAULT_CURRENCY_SYMBOL = '\u20AC';
   const ZERO_DECIMAL_CURRENCIES = new Set([8, 10, 15, 16, 25, 27, 37, 40]);
 
@@ -58,9 +71,9 @@ const SBT_Utils = (() => {
     ES: 3, DE: 3, FR: 3, IT: 3, PT: 3, NL: 3, BE: 3, AT: 3, FI: 3, IE: 3,
     GR: 3, LU: 3, SK: 3, SI: 3, EE: 3, LV: 3, LT: 3, CY: 3, MT: 3, HR: 3,
     US: 1, GB: 2, UK: 2, CH: 4, RU: 5, PL: 6, BR: 7, JP: 8, NO: 9,
-    ID: 10, MY: 11, PH: 12, SG: 13, TH: 14, VN: 15, KR: 16, TR: 17, UA: 18,
+    ID: 10, MY: 11, PH: 12, SG: 13, TH: 14, VN: 15, KR: 16, TR: 1, UA: 18,
     MX: 19, CA: 20, AU: 21, NZ: 22, CN: 23, IN: 24, CL: 25, PE: 26, CO: 27,
-    ZA: 28, HK: 29, TW: 30, SA: 31, AE: 32, AR: 34, IL: 35, KZ: 37, KW: 38,
+    ZA: 28, HK: 29, TW: 30, SA: 31, AE: 32, AR: 1, IL: 35, KZ: 37, KW: 38,
     QA: 39, CR: 40, UY: 41
   };
 
@@ -75,6 +88,22 @@ const SBT_Utils = (() => {
     if (cls) node.className = cls;
     if (text !== undefined && text !== null) node.textContent = text;
     return node;
+  }
+
+  function attachModalEscape(overlay, onClose) {
+    if (typeof document === 'undefined' || !overlay || typeof onClose !== 'function') return () => {};
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (!overlay.parentNode) {
+        document.removeEventListener('keydown', onKeyDown, true);
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
   }
 
   function delay(ms, signal) {
@@ -106,19 +135,31 @@ const SBT_Utils = (() => {
 
   function inferCurrencyFromText(text) {
     if (!text || typeof text !== 'string') return 0;
-    const checks = [
+
+    // Prefix / unambiguous currency symbols first (US$ must precede S$)
+    const symbolChecks = [
       ['Mex$', 19], ['CDN$', 20], ['CA$', 20], ['ARS$', 34], ['CLP$', 25],
       ['COP$', 27], ['UYU$', 41], ['NZ$', 22], ['HK$', 29], ['NT$', 30],
-      ['CN\u00A5', 23], ['A$', 21], ['AU$', 21], ['S$', 13], ['R$', 7],
-      ['\u20AC', 3], ['\u00A3', 2], ['\u20BD', 5], ['z\u0142', 6], ['\u00A5', 8],
-      ['CHF', 4], ['kr', 9], ['Rp', 10], ['RM', 11], ['\u20B1', 12],
-      ['\u0E3F', 14], ['\u20AB', 15], ['\u20A9', 16], ['TL', 17], ['\u20B4', 18],
-      ['\u20B9', 24], ['\u20AA', 35], ['PEN', 26], ['ZAR', 28], ['SAR', 31],
-      ['AED', 32], ['KZT', 37], ['KD', 38], ['QR', 39], ['\u20A1', 40],
-      ['$', 1]
+      ['CN\u00A5', 23], ['US$', 1], ['A$', 21], ['AU$', 21], ['S$', 13],
+      ['R$', 7], ['\u20AC', 3], ['\u00A3', 2], ['\u20BD', 5], ['z\u0142', 6],
+      ['\u00A5', 8], ['\u20B1', 12], ['\u0E3F', 14], ['\u20AB', 15],
+      ['\u20A9', 16], ['\u20B4', 18], ['\u20B9', 24], ['\u20AA', 35],
+      ['\u20A1', 40], ['$', 1]
     ];
-    for (const [symbol, code] of checks) {
+    for (const [symbol, code] of symbolChecks) {
       if (text.includes(symbol)) return code;
+    }
+
+    // Alphabetic currency codes require digits nearby and word boundaries to avoid prose false positives (e.g. "DRM", "Free")
+    if (!/\d/.test(text)) return 0;
+    const codeChecks = [
+      ['CHF', 4], ['kr', 9], ['Rp', 10], ['RM', 11], ['TL', 17],
+      ['PEN', 26], ['ZAR', 28], ['SAR', 31], ['AED', 32], ['KZT', 37],
+      ['KD', 38], ['QR', 39]
+    ];
+    for (const [label, code] of codeChecks) {
+      const re = new RegExp('(?:^|[^A-Za-z])' + label + '(?=$|[^A-Za-z])');
+      if (re.test(text)) return code;
     }
     return 0;
   }
@@ -137,10 +178,12 @@ const SBT_Utils = (() => {
     }
 
     let cleaned = priceStr.trim();
+    if (/^\s*-/.test(cleaned)) return 0;
     cleaned = cleaned.replace(/&#(\d+);/g, (m, dec) => String.fromCharCode(Number(dec)));
     cleaned = cleaned.replace(/&[a-zA-Z]+;/g, '');
     cleaned = cleaned.replace(/,--/g, ',00').replace(/\.--/g, '.00');
-    cleaned = cleaned.replace(/[^0-9.,-]/g, '');
+    cleaned = cleaned.replace(/([.,])-/g, '$100');
+    cleaned = cleaned.replace(/[^0-9.,]/g, '');
     if (!cleaned) return 0;
 
     const lastComma = cleaned.lastIndexOf(',');
@@ -151,6 +194,10 @@ const SBT_Utils = (() => {
       standardNumStr = lastComma > lastDot
         ? cleaned.replace(/\./g, '').replace(',', '.')
         : cleaned.replace(/,/g, '');
+    } else if (/^[1-9]\d{0,2}(?:,\d{3})+$/.test(cleaned)) {
+      standardNumStr = cleaned.replace(/,/g, '');
+    } else if (/^[1-9]\d{0,2}(?:\.\d{3})+$/.test(cleaned)) {
+      standardNumStr = cleaned.replace(/\./g, '');
     } else if (lastComma !== -1) {
       standardNumStr = cleaned.replace(',', '.');
     }
@@ -409,12 +456,16 @@ const SBT_Utils = (() => {
     if (!summaryHtml || typeof summaryHtml !== 'string') return null;
     const matches = summaryHtml.match(/market_commodity_orders_header_promote[^>]*>\s*([^<]+?)\s*</gi);
     if (!matches || matches.length < 2) return null;
-    const firstMatch = matches[0].match(/>\s*([^<]+?)\s*</);
-    if (!firstMatch || !firstMatch[1]) return null;
-    const raw = firstMatch[1].trim();
-    if (!/^\d(?:[\d.,\s\u00A0]*\d)?$/.test(raw)) return null;
-    const parsed = parseInt(raw.replace(/\D/g, ''), 10);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+
+    for (const entry of matches) {
+      const textMatch = entry.match(/>\s*([^<]+?)\s*</);
+      if (!textMatch || !textMatch[1]) continue;
+      const raw = textMatch[1].trim();
+      if (!/^\d{1,3}(?:[.,\s\u00A0]\d{3})*$|^\d+$/.test(raw)) continue;
+      const parsed = parseInt(raw.replace(/\D/g, ''), 10);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    return null;
   }
 
   async function fetchListingPriceFallback(appId, marketHashName, country = 'ES', language = 'english', currency = 3, credentials = 'include') {
@@ -578,6 +629,33 @@ const SBT_Utils = (() => {
     };
   }
 
+  async function maybeEnrichWithListing(
+    baseResult,
+    requireAllCounts,
+    appId,
+    marketHashName,
+    country,
+    language,
+    expectedCurrency,
+    credentials
+  ) {
+    const needsCounts = requireAllCounts
+      ? (baseResult.qtyAtLowest == null || baseResult.totalListings == null)
+      : (baseResult.qtyAtLowest == null && baseResult.totalListings == null);
+    if (baseResult.status !== 'ok' || !needsCounts) {
+      return baseResult;
+    }
+    const listing = await fetchListingPriceFallback(
+      appId,
+      marketHashName,
+      country,
+      language,
+      expectedCurrency,
+      credentials
+    );
+    return listing.result ? mergeListingCounts(baseResult, listing.result) : baseResult;
+  }
+
   async function fetchUnifiedMarketPrice({
     appId = 753,
     marketHashName,
@@ -631,13 +709,10 @@ const SBT_Utils = (() => {
         && ob.rawCurrency !== expectedCurrency;
 
       if (!currencyMismatchLoggedOut) {
-        if (
-          preferListingCounts
-          && ob.result.status === 'ok'
-          && ob.result.qtyAtLowest == null
-          && ob.result.totalListings == null
-        ) {
-          const listing = await fetchListingPriceFallback(
+        if (preferListingCounts) {
+          return await maybeEnrichWithListing(
+            ob.result,
+            false,
             appId,
             marketHashName,
             country,
@@ -645,9 +720,6 @@ const SBT_Utils = (() => {
             expectedCurrency,
             credentials
           );
-          if (listing.result) {
-            return mergeListingCounts(ob.result, listing.result);
-          }
         }
         return ob.result;
       }
@@ -666,12 +738,10 @@ const SBT_Utils = (() => {
       };
     }
     if (po.result && (po.result.status === 'no_listings' || po.result.lowestSellCents > 0 || po.result.medianPriceCents > 0)) {
-      if (
-        preferListingCounts
-        && po.result.status === 'ok'
-        && (po.result.qtyAtLowest == null || po.result.totalListings == null)
-      ) {
-        const listing = await fetchListingPriceFallback(
+      if (preferListingCounts) {
+        return await maybeEnrichWithListing(
+          po.result,
+          true,
           appId,
           marketHashName,
           country,
@@ -679,9 +749,6 @@ const SBT_Utils = (() => {
           expectedCurrency,
           credentials
         );
-        if (listing.result) {
-          return mergeListingCounts(po.result, listing.result);
-        }
       }
       return po.result;
     }
@@ -720,10 +787,13 @@ const SBT_Utils = (() => {
 
   return {
     CURRENCY_SYMBOLS,
+    CURRENCY_ISO_CODES,
+    ISO_TO_CURRENCY,
     DEFAULT_CURRENCY_SYMBOL,
     ZERO_DECIMAL_CURRENCIES,
     COUNTRY_TO_CURRENCY,
     el,
+    attachModalEscape,
     delay,
     getCurrencySymbol,
     inferCurrencyFromText,
