@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools - Inventory Content Script
+ * Steam Toolkit - Inventory Content Script
  *
  * Orchestrates inventory inspection, selection mode, shift-click range selection,
  * bridge communication, and launching the mass sell flow.
@@ -25,6 +25,8 @@
   let _ownInventory = true;
   let _lastClickedHolder = null;
   let _syncDebounceTimer = null;
+  let _bridgeRetryTimer = null;
+  let _bridgeRetryCount = 0;
 
   function requestBridgeData() {
     return new Promise((resolve) => {
@@ -37,19 +39,31 @@
           try {
             data = JSON.parse(data);
           } catch (e) {
-            data = {};
+            data = { _timedOut: true };
           }
         }
-        resolve(data || {});
+        resolve(data || { _timedOut: true });
       };
       window.addEventListener('SBT_RECEIVE_INVENTORY_DATA', handler);
       window.dispatchEvent(new CustomEvent('SBT_REQUEST_INVENTORY_DATA'));
 
       timerId = setTimeout(() => {
         window.removeEventListener('SBT_RECEIVE_INVENTORY_DATA', handler);
-        resolve(_bridgeData);
-      }, 2000);
+        resolve({ _timedOut: true });
+      }, 1500);
     });
+  }
+
+  function scheduleBridgeRetry() {
+    if (_bridgeRetryTimer !== null || _bridgeRetryCount >= 6) return;
+    _bridgeRetryCount++;
+    _bridgeRetryTimer = setTimeout(async () => {
+      _bridgeRetryTimer = null;
+      const ok = await syncInventoryData();
+      if (ok && !document.querySelector('.sbt-inv-toolbar')) {
+        initToolbar();
+      }
+    }, 600);
   }
 
   function isOwnInventory(data) {
@@ -76,8 +90,14 @@
 
   async function syncInventoryData() {
     const data = await requestBridgeData();
-    if (!data || !Array.isArray(data.items)) return false;
+    if (!data || data._timedOut || !Array.isArray(data.items)) {
+      if (data && data._timedOut) {
+        scheduleBridgeRetry();
+      }
+      return _ownInventory;
+    }
 
+    _bridgeRetryCount = 0;
     const hasOwnershipSignal = Boolean(data.activeInventory || data.viewerSteamId || data.sessionId === null);
     if (hasOwnershipSignal && !isOwnInventory(data)) {
       _bridgeData = data;
@@ -359,7 +379,9 @@
         callbacks.onProgress(current, total, item, res, item._rowState);
         if (res.success) {
           _selectedItemsMap.delete(String(item.assetid));
-          const holder = document.querySelector('#item' + item.appid + '_' + item.contextid + '_' + item.assetid)?.closest('.itemHolder');
+          const keyId = item.appid + '_' + item.contextid + '_' + item.assetid;
+          const itemNode = document.getElementById('item' + keyId) || document.getElementById(keyId);
+          const holder = itemNode ? itemNode.closest('.itemHolder') : null;
           if (holder) {
             holder.classList.remove('sbt-item-selected');
           }
@@ -373,10 +395,15 @@
 
   function initToolbar() {
     if (!_ownInventory) return;
-    const parent = document.querySelector('#inventory_pagecontrols') ||
+    const leftCol = document.querySelector('.inventory_page_left');
+    const pageControls = document.querySelector('#inventory_pagecontrols');
+    const parent = leftCol ||
+                   (pageControls && pageControls.parentNode) ||
                    document.querySelector('#inventories') ||
                    document.querySelector('.inventory_page_right');
     if (!parent) return;
+
+    const anchor = (pageControls && pageControls.parentNode === parent) ? pageControls : null;
 
     SBT_InventoryUI.renderToolbar(parent, {
       isSelectMode: _isSelectMode,
@@ -386,7 +413,7 @@
       onSelectAllMarketable: handleSelectAllMarketable,
       onDeselectAll: handleDeselectAll,
       onOpenModal: handleOpenModal
-    });
+    }, anchor);
   }
 
   function setupCaptureListener() {
@@ -445,6 +472,8 @@
     }
 
     setupCaptureListener();
+    window.addEventListener('SBT_BRIDGE_READY', scheduleSyncAndToolbar);
+
     const own = await syncInventoryData();
     if (own) {
       initToolbar();

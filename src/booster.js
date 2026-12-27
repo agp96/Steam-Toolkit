@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools — Booster Pack Calculator
+ * Steam Toolkit — Booster Pack Calculator
  * 
  * Calculates booster pack eligibility, drop rate bonuses,
  * and weekly booster estimates based on Steam level and game library.

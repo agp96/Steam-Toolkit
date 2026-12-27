@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools — Gamecards Market Price Overlay
+ * Steam Toolkit — Gamecards Market Price Overlay
  *
  * Modifies Steam gamecard pages (/id/<user>/gamecards/<appid>, /profiles/<id>/gamecards/<appid>, /my/gamecards/<appid>)
  * to display the lowest active sell price for every trading card (owned and unowned)
@@ -306,7 +306,7 @@
     bar.id = 'sbt-gc-summary';
 
     const left = el('div', 'sbt-gc-summary-left');
-    left.appendChild(el('span', 'sbt-header-title', 'Steam Badge Tools'));
+    left.appendChild(el('span', 'sbt-header-title', 'Steam Toolkit'));
     left.appendChild(el('span', 'sbt-header-sep', '|'));
     const statusSpan = el('span', 'sbt-gc-summary-status', 'Loading lowest sell prices...');
     left.appendChild(statusSpan);

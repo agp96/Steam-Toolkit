@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools — Background Service
+ * Steam Toolkit — Background Service
  *
  * Handles Fanatical deal pricing, Drive (Google Drive / Google Sheets / OneDrive)
  * .ods library sync, Steam Store card/booster lookups, ASF IPC checks, STM bot list
@@ -857,17 +857,6 @@ async function handleCardsAndBoosterRequest(
   return { success: true, data };
 }
 
-function parseTopOrderQty(orders, targetPrice) {
-  if (!Array.isArray(orders) || orders.length < 2) return null;
-  const firstPrice = Number(orders[0]);
-  const firstQty = Number(orders[1]);
-  const target = Number(targetPrice);
-  if (Number.isFinite(firstPrice) && Number.isFinite(firstQty) && firstPrice === target && firstQty > 0) {
-    return Math.round(firstQty);
-  }
-  return null;
-}
-
 async function buildBoosterInfoFromBook(book, targetCurrency) {
   const buyOrderPrice = await formatAmountForTarget(Number(book.amtMaxBuyOrder), book.eCurrency, targetCurrency);
   if (buyOrderPrice) {
@@ -876,7 +865,7 @@ async function buildBoosterInfoFromBook(book, targetCurrency) {
       : NaN;
     return {
       price: buyOrderPrice,
-      buyOrderCount: parseTopOrderQty(book.rgCompactBuyOrders, book.amtMaxBuyOrder),
+      buyOrderCount: SBT_Utils.extractTopCompactQty(book.rgCompactBuyOrders, book.amtMaxBuyOrder),
       totalBuyOrders: Number.isFinite(rawTotalBuy) && rawTotalBuy >= 0 ? Math.round(rawTotalBuy) : null
     };
   }
@@ -1026,17 +1015,24 @@ async function handleGetStmBotsList() {
 // ──────────────────────────────────────────────
 
 const SESSION_CACHE_STORAGE_KEY = 'sbt_gamecard_prices_v1';
-const SESSION_CACHE_MAX_ENTRIES = 500;
+const SESSION_CACHE_MAX_ENTRIES = 1500;
 const TTL_CACHE_STORAGE_KEY = 'sbt_ttl_cache_v1';
-const TTL_CACHE_MAX_ENTRIES = 250;
+const TTL_CACHE_MAX_ENTRIES = 400;
 
 const _memoryBuckets = {};
 const _bucketQueues = {};
 
+function getBucketStorageArea() {
+  if (browser.storage && browser.storage.local) return browser.storage.local;
+  if (browser.storage && browser.storage.session) return browser.storage.session;
+  return null;
+}
+
 async function readCacheBucket(bucketKey) {
-  if (browser.storage && browser.storage.session) {
+  const storageArea = getBucketStorageArea();
+  if (storageArea) {
     try {
-      const stored = await browser.storage.session.get(bucketKey);
+      const stored = await storageArea.get(bucketKey);
       const map = stored && stored[bucketKey];
       if (map && typeof map === 'object') {
         _memoryBuckets[bucketKey] = map;
@@ -1049,9 +1045,10 @@ async function readCacheBucket(bucketKey) {
 
 async function writeCacheBucket(bucketKey, map) {
   _memoryBuckets[bucketKey] = map;
-  if (browser.storage && browser.storage.session) {
+  const storageArea = getBucketStorageArea();
+  if (storageArea) {
     try {
-      await browser.storage.session.set({ [bucketKey]: map });
+      await storageArea.set({ [bucketKey]: map });
     } catch (e) { /* ignore quota errors */ }
   }
 }
@@ -1091,6 +1088,7 @@ function setBucketEntry(bucketKey, maxEntries, key, payload, ttlMs) {
 
     pruned[key] = {
       ...payload,
+      updatedAt: now,
       expiresAt: now + ttlMs
     };
 
@@ -1118,7 +1116,10 @@ async function handleGetSessionPricesCache(keys) {
   const prices = {};
   for (const [k, entry] of Object.entries(entries)) {
     if (entry && entry.data) {
-      prices[k] = entry.data;
+      const fetchedAt = entry.data.fetchedAt || entry.updatedAt || null;
+      prices[k] = fetchedAt && !entry.data.fetchedAt
+        ? { ...entry.data, fetchedAt }
+        : entry.data;
     }
   }
   return { success: true, prices };

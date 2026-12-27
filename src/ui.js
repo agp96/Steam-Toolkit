@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools — UI Renderer (Minimalist)
+ * Steam Toolkit — UI Renderer (Minimalist)
  * 
  * Compact panel above the badges list. No per-badge-row modifications.
  * Dropdowns are inline (not absolute) to stay within the panel bounds.
@@ -77,7 +77,7 @@ const SBT_UI = (() => {
     // Header
     const header = el('div', 'sbt-header');
     const headerLeft = el('div', 'sbt-header-left');
-    headerLeft.appendChild(el('span', 'sbt-header-title', 'Steam Badge Tools'));
+    headerLeft.appendChild(el('span', 'sbt-header-title', 'Steam Toolkit'));
     renderHeaderStats(headerLeft, data);
     header.appendChild(headerLeft);
     header.appendChild(el('span', 'sbt-collapse-icon', '\u25BC'));

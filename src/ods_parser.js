@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools — Native ODS Multi-Column Parser (Exact Column Structure & Dynamic Section Detection)
+ * Steam Toolkit — Native ODS Multi-Column Parser (Exact Column Structure & Dynamic Section Detection)
  */
 
 const SBT_ODS = (() => {

@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools — ASF IPC Connector & STM Card Finder UI
+ * Steam Toolkit — ASF IPC Connector & STM Card Finder UI
  *
  * Inventory scanning runs here (content script on steamcommunity.com)
  * to benefit from first-party cookies (Firefox Total Cookie Protection).

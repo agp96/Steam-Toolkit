@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools — Shared Utilities
+ * Steam Toolkit — Shared Utilities
  *
  * Centralizes DOM creation, delay/abort helpers, Steam currency tables,
  * price parsing/formatting, and Steam Community Market orderbook/fallback lookups.
@@ -257,6 +257,20 @@ const SBT_Utils = (() => {
     }
   }
 
+  const HTML_LANG_TO_STEAM = {
+    es: { country: 'ES', language: 'spanish' },
+    en: { country: 'US', language: 'english' },
+    de: { country: 'DE', language: 'german' },
+    fr: { country: 'FR', language: 'french' },
+    it: { country: 'IT', language: 'italian' },
+    pt: { country: 'BR', language: 'portuguese' },
+    ru: { country: 'RU', language: 'russian' },
+    pl: { country: 'PL', language: 'polish' },
+    ja: { country: 'JP', language: 'japanese' },
+    ko: { country: 'KR', language: 'koreana' },
+    zh: { country: 'CN', language: 'schinese' }
+  };
+
   function parseApplicationConfig() {
     if (typeof document === 'undefined') {
       return { country: 'ES', language: 'english', loggedIn: false, steamId: null, expectedCurrency: 3 };
@@ -266,10 +280,24 @@ const SBT_Utils = (() => {
     const configData = parseJsonAttribute(appConfigEl, 'data-config') || {};
     const userInfoData = parseJsonAttribute(appConfigEl, 'data-userinfo') || {};
 
-    const country = String(userInfoData.country_code || configData.COUNTRY || 'ES').toUpperCase();
-    const language = String(configData.LANGUAGE || 'english');
-    const loggedIn = Boolean(userInfoData.logged_in);
-    const steamId = userInfoData.steamid ? String(userInfoData.steamid) : null;
+    const htmlLangRaw = (document.documentElement && document.documentElement.lang)
+      ? String(document.documentElement.lang).trim().toLowerCase()
+      : '';
+    const htmlLangBase = htmlLangRaw.split(/[-_]/)[0];
+    const langHint = HTML_LANG_TO_STEAM[htmlLangBase] || null;
+
+    const country = String(userInfoData.country_code || configData.COUNTRY || (langHint && langHint.country) || 'ES').toUpperCase();
+    const language = String(configData.LANGUAGE || (langHint && langHint.language) || 'english');
+    const explicitLoggedOut = Boolean(appConfigEl && userInfoData && !Array.isArray(userInfoData) && userInfoData.logged_in === false);
+    const loggedIn = explicitLoggedOut
+      ? false
+      : Boolean(
+          (userInfoData && userInfoData.logged_in) ||
+          document.getElementById('account_pulldown') ||
+          document.getElementById('header_wallet_balance') ||
+          document.querySelector('#global_actions a.user_avatar[href], .responsive_menu_user_wallet a, .responsive_menu_user_area a[href*="/id/"], .responsive_menu_user_area a[href*="/profiles/"]')
+        );
+    const steamId = userInfoData && userInfoData.steamid ? String(userInfoData.steamid) : null;
 
     const walletEl = document.querySelector('#header_wallet_balance, .responsive_menu_user_wallet a');
     const walletCurrency = inferCurrencyFromText(walletEl ? walletEl.textContent : '');
@@ -290,6 +318,17 @@ const SBT_Utils = (() => {
     return Number.isFinite(num) ? num : NaN;
   }
 
+  function extractTopCompactQty(orders, targetPrice) {
+    if (!Array.isArray(orders) || orders.length < 2) return null;
+    const firstPrice = toFiniteNumber(orders[0]);
+    const firstQty = toFiniteNumber(orders[1]);
+    const target = toFiniteNumber(targetPrice);
+    if (Number.isFinite(firstPrice) && Number.isFinite(firstQty) && firstPrice === target && firstQty > 0) {
+      return Math.round(firstQty);
+    }
+    return null;
+  }
+
   function parseOrderbookBook(book, fallbackCurrency = 3) {
     if (!book || typeof book !== 'object') return null;
 
@@ -297,22 +336,38 @@ const SBT_Utils = (() => {
     const rawMinSell = toFiniteNumber(book.amtMinSellOrder);
     let minSell = rawMinSell > 0 ? rawMinSell : 0;
 
-    let qtyAtLowest = null;
-    if (Array.isArray(book.rgCompactSellOrders) && book.rgCompactSellOrders.length >= 2) {
-      const firstPrice = toFiniteNumber(book.rgCompactSellOrders[0]) || 0;
-      const firstQty = toFiniteNumber(book.rgCompactSellOrders[1]) || 0;
-      if (minSell <= 0 && firstPrice > 0) {
-        minSell = firstPrice;
+    if (minSell <= 0 && Array.isArray(book.rgCompactSellOrders) && book.rgCompactSellOrders.length >= 2) {
+      const firstSellPrice = toFiniteNumber(book.rgCompactSellOrders[0]) || 0;
+      if (firstSellPrice > 0) {
+        minSell = firstSellPrice;
       }
-      if (minSell > 0 && firstPrice === minSell && firstQty > 0) {
-        qtyAtLowest = firstQty;
+    }
+    const qtyAtLowest = minSell > 0 ? extractTopCompactQty(book.rgCompactSellOrders, minSell) : null;
+
+    const rawTotal = toFiniteNumber(book.cSellOrders);
+    const totalListings = rawTotal >= 0 ? Math.round(rawTotal) : null;
+
+    const rawMaxBuy = toFiniteNumber(book.amtMaxBuyOrder);
+    let highestBuyCents = rawMaxBuy > 0 ? rawMaxBuy : 0;
+    if (highestBuyCents <= 0 && Array.isArray(book.rgCompactBuyOrders) && book.rgCompactBuyOrders.length >= 2) {
+      const firstBuyPrice = toFiniteNumber(book.rgCompactBuyOrders[0]) || 0;
+      if (firstBuyPrice > 0) {
+        highestBuyCents = firstBuyPrice;
       }
     }
 
-    const rawTotal = toFiniteNumber(book.cSellOrders);
-    const totalListings = rawTotal >= 0 ? rawTotal : null;
-    const rawMaxBuy = toFiniteNumber(book.amtMaxBuyOrder);
-    const highestBuyCents = rawMaxBuy > 0 ? rawMaxBuy : 0;
+    const rawTotalBuy = toFiniteNumber(book.cBuyOrders);
+    let totalBuyOrders = rawTotalBuy >= 0 ? Math.round(rawTotalBuy) : null;
+    let qtyAtHighestBuy = highestBuyCents > 0
+      ? extractTopCompactQty(book.rgCompactBuyOrders, highestBuyCents)
+      : null;
+
+    const hasEmptyBuyBook = totalBuyOrders === 0
+      || (Array.isArray(book.rgCompactBuyOrders) && book.rgCompactBuyOrders.length === 0);
+    if (highestBuyCents <= 0 && hasEmptyBuyBook) {
+      qtyAtHighestBuy = 0;
+      if (totalBuyOrders === null) totalBuyOrders = 0;
+    }
 
     if (minSell > 0) {
       return {
@@ -322,18 +377,24 @@ const SBT_Utils = (() => {
         qtyAtLowest,
         totalListings,
         highestBuyCents,
+        qtyAtHighestBuy,
+        totalBuyOrders,
         source: 'orderbook'
       };
     }
 
-    if (totalListings === 0 || (Array.isArray(book.rgCompactSellOrders) && book.rgCompactSellOrders.length === 0)) {
+    const hasEmptySellBook = totalListings === 0
+      || (Array.isArray(book.rgCompactSellOrders) && book.rgCompactSellOrders.length === 0);
+    if (hasEmptySellBook || highestBuyCents > 0) {
       return {
         status: 'no_listings',
         lowestSellCents: 0,
         currency,
-        qtyAtLowest: 0,
-        totalListings: 0,
+        qtyAtLowest: hasEmptySellBook ? 0 : null,
+        totalListings: hasEmptySellBook ? 0 : null,
         highestBuyCents,
+        qtyAtHighestBuy,
+        totalBuyOrders,
         source: 'orderbook'
       };
     }
@@ -484,6 +545,8 @@ const SBT_Utils = (() => {
       let qtyAtLowest = null;
       let totalListings = null;
       let highestBuyCents = 0;
+      let qtyAtHighestBuy = null;
+      let totalBuyOrders = null;
 
       const itemId = extractItemNameIdFromHtml(html);
       if (itemId) {
@@ -508,6 +571,19 @@ const SBT_Utils = (() => {
               highestBuyCents = parseInt(hist.highest_buy_order, 10) || 0;
             }
             totalListings = extractTotalListingsFromSummary(hist.sell_order_summary);
+            totalBuyOrders = extractTotalListingsFromSummary(hist.buy_order_summary);
+            if (Array.isArray(hist.buy_order_graph) && hist.buy_order_graph.length > 0) {
+              const firstBuy = hist.buy_order_graph[0];
+              if (highestBuyCents <= 0 && typeof firstBuy[0] === 'number') {
+                highestBuyCents = Math.round(firstBuy[0] * 100);
+              }
+              if (typeof firstBuy[1] === 'number' && firstBuy[1] > 0) {
+                qtyAtHighestBuy = firstBuy[1];
+              }
+            } else if (hist.success === 1 && highestBuyCents <= 0) {
+              qtyAtHighestBuy = 0;
+              totalBuyOrders = 0;
+            }
             if (Array.isArray(hist.sell_order_graph) && hist.sell_order_graph.length > 0) {
               const firstPoint = hist.sell_order_graph[0];
               if (lowestCents <= 0 && typeof firstPoint[0] === 'number') {
@@ -528,6 +604,8 @@ const SBT_Utils = (() => {
                   qtyAtLowest: 0,
                   totalListings: 0,
                   highestBuyCents,
+                  qtyAtHighestBuy,
+                  totalBuyOrders,
                   source: 'listing_page'
                 }
               };
@@ -563,6 +641,26 @@ const SBT_Utils = (() => {
             qtyAtLowest,
             totalListings,
             highestBuyCents,
+            qtyAtHighestBuy,
+            totalBuyOrders,
+            source: 'listing_page'
+          }
+        };
+      }
+
+      if (highestBuyCents > 0) {
+        return {
+          rateLimited: false,
+          result: {
+            status: 'no_listings',
+            lowestSellCents: 0,
+            medianPriceCents: 0,
+            currency: Number(currency) || 3,
+            qtyAtLowest: 0,
+            totalListings: 0,
+            highestBuyCents,
+            qtyAtHighestBuy,
+            totalBuyOrders,
             source: 'listing_page'
           }
         };
@@ -611,7 +709,9 @@ const SBT_Utils = (() => {
   }
 
   function mergeListingCounts(baseResult, listingResult) {
-    if (!baseResult || !listingResult || listingResult.status !== 'ok') return baseResult;
+    if (!baseResult || !listingResult || (listingResult.status !== 'ok' && listingResult.status !== 'no_listings')) {
+      return baseResult;
+    }
     const mergedQty = (typeof baseResult.qtyAtLowest === 'number' && baseResult.qtyAtLowest > 0)
       ? baseResult.qtyAtLowest
       : listingResult.qtyAtLowest;
@@ -621,11 +721,19 @@ const SBT_Utils = (() => {
     const mergedBuy = baseResult.highestBuyCents > 0
       ? baseResult.highestBuyCents
       : (listingResult.highestBuyCents || 0);
+    const mergedQtyBuy = (typeof baseResult.qtyAtHighestBuy === 'number' && baseResult.qtyAtHighestBuy >= 0)
+      ? baseResult.qtyAtHighestBuy
+      : listingResult.qtyAtHighestBuy;
+    const mergedTotalBuy = (typeof baseResult.totalBuyOrders === 'number' && baseResult.totalBuyOrders >= 0)
+      ? baseResult.totalBuyOrders
+      : listingResult.totalBuyOrders;
     return {
       ...baseResult,
       qtyAtLowest: mergedQty,
       totalListings: mergedTotal,
-      highestBuyCents: mergedBuy
+      highestBuyCents: mergedBuy,
+      qtyAtHighestBuy: mergedQtyBuy ?? null,
+      totalBuyOrders: mergedTotalBuy ?? null
     };
   }
 
@@ -637,12 +745,16 @@ const SBT_Utils = (() => {
     country,
     language,
     expectedCurrency,
-    credentials
+    credentials,
+    preferBuyCounts = false
   ) {
-    const needsCounts = requireAllCounts
+    const needsSellCounts = requireAllCounts
       ? (baseResult.qtyAtLowest == null || baseResult.totalListings == null)
       : (baseResult.qtyAtLowest == null && baseResult.totalListings == null);
-    if (baseResult.status !== 'ok' || !needsCounts) {
+    const needsBuyCounts = Boolean(
+      preferBuyCounts && (baseResult.qtyAtHighestBuy == null || baseResult.totalBuyOrders == null)
+    );
+    if (baseResult.status !== 'ok' || (!needsSellCounts && !needsBuyCounts)) {
       return baseResult;
     }
     const listing = await fetchListingPriceFallback(
@@ -666,7 +778,8 @@ const SBT_Utils = (() => {
     credentials = 'include',
     rateLimitRetryDelayMs = 2500,
     retryOrderbook = false,
-    preferListingCounts = false
+    preferListingCounts = false,
+    preferBuyCounts = false
   }) {
     let backupOrderbook = null;
     let ob = await fetchMarketOrderbook(appId, marketHashName, expectedCurrency, credentials);
@@ -709,7 +822,7 @@ const SBT_Utils = (() => {
         && ob.rawCurrency !== expectedCurrency;
 
       if (!currencyMismatchLoggedOut) {
-        if (preferListingCounts) {
+        if (preferListingCounts || preferBuyCounts) {
           return await maybeEnrichWithListing(
             ob.result,
             false,
@@ -718,7 +831,8 @@ const SBT_Utils = (() => {
             country,
             language,
             expectedCurrency,
-            credentials
+            credentials,
+            preferBuyCounts
           );
         }
         return ob.result;
@@ -738,7 +852,7 @@ const SBT_Utils = (() => {
       };
     }
     if (po.result && (po.result.status === 'no_listings' || po.result.lowestSellCents > 0 || po.result.medianPriceCents > 0)) {
-      if (preferListingCounts) {
+      if (preferListingCounts || preferBuyCounts) {
         return await maybeEnrichWithListing(
           po.result,
           true,
@@ -747,7 +861,8 @@ const SBT_Utils = (() => {
           country,
           language,
           expectedCurrency,
-          credentials
+          credentials,
+          preferBuyCounts
         );
       }
       return po.result;
@@ -785,6 +900,331 @@ const SBT_Utils = (() => {
     };
   }
 
+  const TRACKED_SORT_MODES = [
+    { value: 'pinned_first', label: 'Pinned first' },
+    { value: 'id_desc', label: 'ID (newest first)' },
+    { value: 'id_asc', label: 'ID (oldest first)' },
+    { value: 'unpinned_first', label: 'Unpinned first' }
+  ];
+  const VALID_TRACKED_SORT_MODES = new Set(TRACKED_SORT_MODES.map((m) => m.value));
+
+  function getScriptTextMatch(regex) {
+    if (typeof document === 'undefined') return null;
+    const scripts = document.querySelectorAll('script');
+    for (const script of scripts) {
+      const text = script.textContent || '';
+      const match = text.match(regex);
+      if (match) return match;
+    }
+    return null;
+  }
+
+  function parseSteamSessionId() {
+    if (typeof document === 'undefined') return null;
+    const match = getScriptTextMatch(/\bg_sessionID\s*=\s*(['"])([^'"]+)\1/);
+    if (match && match[2]) return match[2];
+
+    const cookies = (document.cookie || '').split(';');
+    for (const cookie of cookies) {
+      const idx = cookie.indexOf('=');
+      if (idx === -1) continue;
+      const name = cookie.slice(0, idx).trim();
+      if (name === 'sessionid') {
+        const val = cookie.slice(idx + 1).trim();
+        if (val) return val;
+      }
+    }
+    return null;
+  }
+
+  function formatShortDate(ts) {
+    if (!Number.isFinite(ts) || ts <= 0) return '';
+    const d = new Date(ts);
+    const pad = (n) => (n < 10 ? '0' + n : String(n));
+    const yy = String(d.getFullYear()).slice(-2);
+    return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + yy;
+  }
+
+  function isMeaningfulTrackedRecord(rec, mapKey) {
+    if (!rec || typeof rec !== 'object') return false;
+    if (Array.isArray(rec.pinnedIds) && rec.pinnedIds.length > 0) return true;
+    if (Number.isFinite(rec.initializedAt) && rec.initializedAt > 0) return true;
+    const map = rec.knownItems || rec[mapKey];
+    return Boolean(map && typeof map === 'object' && Object.keys(map).length > 0);
+  }
+
+  function pickMostPinnedRecord(records, mapKey) {
+    const valid = records.filter((r) => isMeaningfulTrackedRecord(r, mapKey));
+    if (valid.length === 0) return null;
+    valid.sort((a, b) => {
+      const pinA = Array.isArray(a.pinnedIds) ? a.pinnedIds.length : 0;
+      const pinB = Array.isArray(b.pinnedIds) ? b.pinnedIds.length : 0;
+      return pinB - pinA;
+    });
+    return valid[0];
+  }
+
+  async function loadTrackedCollectionState(storageKey, mapKey = 'knownItems', legacyPrefix = '') {
+    let raw = null;
+    let migratedFromLegacy = false;
+
+    try {
+      if (typeof browser !== 'undefined' && browser.storage && browser.storage.local) {
+        const res = await browser.storage.local.get(storageKey);
+        raw = res && res[storageKey] ? res[storageKey] : null;
+
+        if (!isMeaningfulTrackedRecord(raw, mapKey) && legacyPrefix) {
+          const allStored = await browser.storage.local.get(null).catch(() => null);
+          if (allStored && typeof allStored === 'object') {
+            const matches = Object.keys(allStored)
+              .filter((k) => k.startsWith(legacyPrefix))
+              .map((k) => allStored[k]);
+            const bestLegacy = pickMostPinnedRecord(matches, mapKey);
+            if (bestLegacy) {
+              raw = bestLegacy;
+              migratedFromLegacy = true;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      raw = null;
+    }
+
+    const pinnedIds = Array.isArray(raw && raw.pinnedIds)
+      ? raw.pinnedIds.map((id) => String(id)).filter(Boolean)
+      : [];
+    const sortMode = raw && VALID_TRACKED_SORT_MODES.has(raw.sortMode) ? raw.sortMode : 'pinned_first';
+    const rawMap = (raw && raw.knownItems) || (raw && raw[mapKey]) || {};
+    const knownItems = rawMap && typeof rawMap === 'object' ? { ...rawMap } : {};
+
+    const state = {
+      sortMode,
+      pinnedSet: new Set(pinnedIds),
+      initializedAt: raw && Number.isFinite(raw.initializedAt) ? raw.initializedAt : 0,
+      knownItems,
+      hadStoredData: isMeaningfulTrackedRecord(raw, mapKey)
+    };
+
+    if (migratedFromLegacy) {
+      await saveTrackedCollectionState(storageKey, state, mapKey);
+    }
+
+    return state;
+  }
+
+  async function saveTrackedCollectionState(storageKey, state, mapKey = 'knownItems') {
+    if (!state || !storageKey) return;
+    if (typeof browser === 'undefined' || !browser.storage || !browser.storage.local) return;
+
+    const payload = {
+      sortMode: state.sortMode,
+      pinnedIds: Array.from(state.pinnedSet),
+      initializedAt: state.initializedAt,
+      [mapKey]: state.knownItems
+    };
+
+    try {
+      await browser.storage.local.set({ [storageKey]: payload });
+    } catch (e) {
+      console.warn('[SBT] browser.storage.local.set failed:', e);
+    }
+  }
+
+  async function syncTrackedCollectionState(storageKey, state, observedIds, opts = {}) {
+    if (!state) return false;
+    const now = Date.now();
+    const allowPrune = opts.allowPrune !== false;
+    const forceBaseline = Boolean(opts.forceBaseline);
+    const ignoreIds = opts.ignoreIds || null;
+    const idSet = new Set();
+    for (const rawId of observedIds) {
+      const id = String(rawId || '');
+      if (id && !(ignoreIds && ignoreIds.has(id))) {
+        idSet.add(id);
+      }
+    }
+
+    let dirty = false;
+    if (!state.initializedAt && Object.keys(state.knownItems).length === 0) {
+      state.initializedAt = now;
+      for (const id of idSet) {
+        state.knownItems[id] = { firstSeenAt: now, isBaseline: true };
+      }
+      dirty = true;
+    } else {
+      if (allowPrune) {
+        for (const existingId of Object.keys(state.knownItems)) {
+          if (!idSet.has(existingId)) {
+            delete state.knownItems[existingId];
+            dirty = true;
+          }
+        }
+      }
+
+      for (const id of idSet) {
+        if (!state.knownItems[id]) {
+          state.knownItems[id] = {
+            firstSeenAt: forceBaseline ? (state.initializedAt || now) : now,
+            isBaseline: forceBaseline
+          };
+          dirty = true;
+        }
+      }
+    }
+
+    if (dirty && storageKey) {
+      await saveTrackedCollectionState(storageKey, state, opts.mapKey || 'knownItems');
+    }
+    return dirty;
+  }
+
+  function compareTrackedItems(a, b, sortMode, state, isProtectedFn) {
+    if (sortMode === 'id_asc') {
+      return a.numericVal - b.numericVal;
+    }
+    if (sortMode === 'pinned_first') {
+      const pinA = isProtectedFn && isProtectedFn(a, state) ? 1 : 0;
+      const pinB = isProtectedFn && isProtectedFn(b, state) ? 1 : 0;
+      if (pinA !== pinB) return pinB - pinA;
+      return b.numericVal - a.numericVal;
+    }
+    if (sortMode === 'unpinned_first') {
+      const pinA = isProtectedFn && isProtectedFn(a, state) ? 1 : 0;
+      const pinB = isProtectedFn && isProtectedFn(b, state) ? 1 : 0;
+      if (pinA !== pinB) return pinA - pinB;
+      return b.numericVal - a.numericVal;
+    }
+    return b.numericVal - a.numericVal;
+  }
+
+  /**
+   * Check whether a confirmation modal should be skipped for a given storage key.
+   */
+  async function shouldSkipConfirm(storageKey) {
+    if (!storageKey || typeof browser === 'undefined' || !browser.storage || !browser.storage.local) {
+      return false;
+    }
+    try {
+      const res = await browser.storage.local.get(storageKey);
+      return Boolean(res && res[storageKey] === true);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Persist whether a confirmation modal should be skipped permanently.
+   */
+  async function setSkipConfirm(storageKey, value = true) {
+    if (!storageKey || typeof browser === 'undefined' || !browser.storage || !browser.storage.local) {
+      return false;
+    }
+    try {
+      await browser.storage.local.set({ [storageKey]: Boolean(value) });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Render a reusable Steam-themed confirmation modal for tracked collection actions.
+   */
+  function showTrackedConfirmModal(opts) {
+    if (typeof document === 'undefined' || !opts) return () => {};
+    let modalOverlay = null;
+    let detachModalEscape = null;
+
+    const close = () => {
+      if (detachModalEscape) {
+        detachModalEscape();
+        detachModalEscape = null;
+      }
+      if (modalOverlay) {
+        modalOverlay.remove();
+        modalOverlay = null;
+      }
+    };
+
+    const overlay = el('div', 'sbt-modal-overlay sbt-visible');
+    modalOverlay = overlay;
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) close();
+    });
+    detachModalEscape = attachModalEscape(overlay, close);
+
+    const modal = el('div', 'sbt-modal sbt-games-modal');
+    overlay.appendChild(modal);
+
+    const header = el('div', 'sbt-modal-header');
+    header.appendChild(el('div', 'sbt-modal-title', opts.title || 'Confirm'));
+    const closeBtn = el('button', 'sbt-modal-close', '\u00D7');
+    closeBtn.type = 'button';
+    closeBtn.addEventListener('click', close);
+    header.appendChild(closeBtn);
+    modal.appendChild(header);
+
+    const body = el('div', 'sbt-games-modal-body');
+    if (opts.summaryText) {
+      body.appendChild(el('p', 'sbt-games-modal-text', opts.summaryText));
+    }
+    for (const warnText of (opts.warnings || [])) {
+      if (warnText) body.appendChild(el('p', 'sbt-games-modal-warn', warnText));
+    }
+
+    const items = opts.items || [];
+    if (items.length > 0) {
+      const previewList = el('ul', 'sbt-groups-modal-list');
+      const previewLimit = 8;
+      for (let i = 0; i < Math.min(items.length, previewLimit); i++) {
+        previewList.appendChild(el('li', '', items[i]));
+      }
+      if (items.length > previewLimit) {
+        previewList.appendChild(el('li', 'sbt-groups-modal-more', '...and ' + (items.length - previewLimit) + ' more'));
+      }
+      body.appendChild(previewList);
+    }
+
+    let skipCheckbox = null;
+    if (opts.skipStorageKey) {
+      const skipLabel = el('label', 'sbt-confirm-skip-label');
+      skipCheckbox = el('input', 'sbt-confirm-skip-checkbox');
+      skipCheckbox.type = 'checkbox';
+      skipCheckbox.checked = false;
+      skipLabel.appendChild(skipCheckbox);
+      skipLabel.appendChild(el('span', 'sbt-confirm-skip-text', opts.skipLabel || "Don't show this warning again"));
+      body.appendChild(skipLabel);
+    }
+    modal.appendChild(body);
+
+    const footer = el('div', 'sbt-modal-footer');
+    const actions = el('div', 'sbt-modal-actions');
+
+    const cancelBtn = el('button', 'sbt-btn sbt-btn-secondary', 'Cancel');
+    cancelBtn.type = 'button';
+    cancelBtn.addEventListener('click', close);
+
+    const confirmBtn = el('button', 'sbt-btn sbt-btn-danger', opts.confirmLabel || 'Confirm');
+    confirmBtn.type = 'button';
+    confirmBtn.addEventListener('click', async () => {
+      const shouldSaveSkip = Boolean(opts.skipStorageKey && skipCheckbox && skipCheckbox.checked);
+      close();
+      if (shouldSaveSkip) {
+        await setSkipConfirm(opts.skipStorageKey, true);
+      }
+      if (typeof opts.onConfirm === 'function') opts.onConfirm();
+    });
+
+    actions.appendChild(cancelBtn);
+    actions.appendChild(confirmBtn);
+    footer.appendChild(actions);
+    modal.appendChild(footer);
+
+    document.body.appendChild(overlay);
+    return close;
+  }
+
   return {
     CURRENCY_SYMBOLS,
     CURRENCY_ISO_CODES,
@@ -792,9 +1232,21 @@ const SBT_Utils = (() => {
     DEFAULT_CURRENCY_SYMBOL,
     ZERO_DECIMAL_CURRENCIES,
     COUNTRY_TO_CURRENCY,
+    TRACKED_SORT_MODES,
+    VALID_TRACKED_SORT_MODES,
     el,
     attachModalEscape,
     delay,
+    getScriptTextMatch,
+    parseSteamSessionId,
+    formatShortDate,
+    loadTrackedCollectionState,
+    saveTrackedCollectionState,
+    syncTrackedCollectionState,
+    compareTrackedItems,
+    shouldSkipConfirm,
+    setSkipConfirm,
+    showTrackedConfirmModal,
     getCurrencySymbol,
     inferCurrencyFromText,
     inferCurrencyFromCountry,
@@ -804,6 +1256,7 @@ const SBT_Utils = (() => {
     buildMarketListingUrl,
     parseJsonAttribute,
     parseApplicationConfig,
+    extractTopCompactQty,
     parseOrderbookBook,
     fetchMarketAction,
     fetchMarketOrderbook,

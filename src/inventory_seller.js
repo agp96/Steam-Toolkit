@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools - Inventory Seller & Price Fetcher
+ * Steam Toolkit - Inventory Seller & Price Fetcher
  *
  * Uses Steam's /market/orderbook first (with /market/priceoverview/ and listing
  * histogram fallbacks) plus shared session caching, epoch-based cancellation,

@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools - Inventory UI Components
+ * Steam Toolkit - Inventory UI Components
  *
  * Manages the inventory toolbar and the mass selling modal.
  * Prevents premature selling while selected items are still loading market prices.
@@ -14,7 +14,7 @@ const SBT_InventoryUI = (() => {
   let _modalEl = null;
   let _detachModalEscape = null;
 
-  function renderToolbar(container, state, callbacks) {
+  function renderToolbar(container, state, callbacks, afterElement = null) {
     if (_toolbarEl) _toolbarEl.remove();
 
     const bar = el('div', 'sbt-inv-toolbar');
@@ -62,8 +62,8 @@ const SBT_InventoryUI = (() => {
 
     bar.appendChild(actions);
 
-    if (container.firstChild) {
-      container.insertBefore(bar, container.firstChild);
+    if (afterElement && afterElement.parentNode === container) {
+      container.insertBefore(bar, afterElement.nextSibling);
     } else {
       container.appendChild(bar);
     }

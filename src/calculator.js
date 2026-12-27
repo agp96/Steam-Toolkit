@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools — Level & XP Calculator
+ * Steam Toolkit — Level & XP Calculator
  * 
  * Steam's XP system works in 10-level brackets:
  *   Levels 1-10:   100 XP each

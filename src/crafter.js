@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools — Mass Crafter
+ * Steam Toolkit — Mass Crafter
  * 
  * Handles sequential badge crafting using Steam's internal endpoints.
  * Uses the user's existing browser session (cookies + sessionid).

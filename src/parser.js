@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools — Badge Page Parser
+ * Steam Toolkit — Badge Page Parser
  * 
  * Extracts badge data, user level, XP progress, and booster eligibility.
  * 

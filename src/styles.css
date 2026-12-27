@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Steam Badge Tools — Minimalist Styles
+   Steam Toolkit — Minimalist Styles
    Compact panel integrated with Steam's design. sbt- prefix throughout.
    ========================================================================== */
 
@@ -465,7 +465,7 @@
 
 
 /* ==========================================================================
-   Steam Badge Tools - Inventory Toolbar & Selection Styles
+   Steam Toolkit - Inventory Toolbar & Selection Styles
    ========================================================================== */
 
 .sbt-inv-toolbar {
@@ -475,6 +475,7 @@
   border-radius: var(--sbt-radius);
   padding: 8px 12px;
   margin: 10px 0;
+  clear: both;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -577,7 +578,7 @@
 }
 
 /* ==========================================================================
-   Steam Badge Tools - Mass Selling Modal
+   Steam Toolkit - Mass Selling Modal
    ========================================================================== */
 
 .sbt-sell-modal {
@@ -1375,7 +1376,7 @@ a.sbt-oc-score:hover {
 }
 
 /* ==========================================================================
-   Steam Badge Tools — Gamecards Market Prices
+   Steam Toolkit — Gamecards Market Prices
    ========================================================================== */
 
 .badge_card_set_cards.sbt-gc-grid-flex {
@@ -1476,4 +1477,417 @@ a.sbt-oc-score:hover {
 
 .sbt-gc-price-error {
   color: var(--sbt-error);
+}
+
+/* ── Steam Market Active Listings & Buy Orders ── */
+.sbt-mkt-meta {
+  position: relative;
+  z-index: 2;
+  display: block;
+  margin-top: 2px;
+  font-family: var(--sbt-font);
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--sbt-text);
+  white-space: nowrap;
+}
+
+.sbt-mkt-meta.sbt-mkt-loading {
+  color: var(--sbt-text-muted);
+}
+
+.sbt-mkt-label {
+  color: var(--sbt-text-muted);
+  font-size: 10.5px;
+}
+
+.sbt-mkt-val {
+  font-weight: 700;
+  text-decoration: none;
+  color: var(--sbt-price);
+}
+
+.sbt-mkt-val.sbt-mkt-best {
+  color: var(--sbt-price);
+}
+
+.sbt-mkt-val.sbt-mkt-warn {
+  color: #f5a623;
+}
+
+.sbt-mkt-val:hover {
+  text-decoration: underline;
+  filter: brightness(1.12);
+}
+
+.sbt-mkt-counts {
+  color: var(--sbt-text-muted);
+  font-size: 10.5px;
+}
+
+.sbt-mkt-muted {
+  color: var(--sbt-text-muted);
+  font-style: italic;
+}
+
+.sbt-mkt-error {
+  color: var(--sbt-error);
+}
+
+.sbt-mkt-retry {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: var(--sbt-error);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.sbt-mkt-retry:hover {
+  color: var(--sbt-text-bright);
+}
+
+.sbt-mkt-bar {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 9999;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(27, 40, 56, 0.96);
+  border: 1px solid var(--sbt-border);
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  font-family: var(--sbt-font);
+  font-size: 12px;
+  color: var(--sbt-text);
+}
+
+.sbt-mkt-bar-status {
+  color: var(--sbt-text-muted);
+}
+
+/* ── Steam Followed Games Bulk Unfollow ── */
+.sbt-games-bar-host {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
+.sbt-games-bar-host > * {
+  flex-shrink: 0 !important;
+}
+
+.sbt-games-bar-host > .sbt-games-search-box {
+  flex: 1 1 140px !important;
+  min-width: 110px !important;
+  max-width: 230px !important;
+}
+
+.sbt-games-bar-host > ul {
+  margin-left: auto !important;
+  flex-shrink: 0 !important;
+}
+
+.sbt-games-unfollow-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+@media (max-width: 720px) {
+  .sbt-games-bar-host {
+    flex-wrap: wrap !important;
+  }
+}
+
+.sbt-btn-danger {
+  background: #8a2c24;
+  border-color: #b44339;
+  color: #fff;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sbt-btn-danger:hover:not(:disabled) {
+  background: #a8362c;
+  border-color: #d15347;
+}
+
+.sbt-btn-danger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sbt-games-unfollow-status {
+  font-family: var(--sbt-font);
+  font-size: 11px;
+  color: var(--sbt-text-muted);
+  white-space: nowrap;
+}
+
+.sbt-games-modal {
+  max-width: 440px;
+}
+
+.sbt-games-modal-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sbt-games-modal-text {
+  margin: 0;
+  color: var(--sbt-text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.sbt-games-modal-warn {
+  margin: 0;
+  color: #f5a623;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.sbt-confirm-skip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--sbt-text-muted);
+  font-family: var(--sbt-font);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sbt-confirm-skip-label:hover {
+  color: var(--sbt-text);
+}
+
+.sbt-confirm-skip-checkbox {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  accent-color: #67c1f5;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sbt-mkt-badge {
+  position: relative;
+  z-index: 2;
+  margin-top: 2px;
+  font-family: var(--sbt-font);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.sbt-mkt-badge-link {
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.sbt-mkt-badge-link:hover {
+  text-decoration: underline;
+  filter: brightness(1.12);
+}
+
+.sbt-mkt-badge-partial {
+  color: var(--sbt-accent);
+}
+
+.sbt-mkt-badge-done {
+  color: var(--sbt-price);
+}
+
+.sbt-mkt-badge-empty {
+  color: var(--sbt-text-muted);
+}
+
+/* ── Steam Profile Groups Sorter & Bulk Leaver ── */
+.sbt-groups-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  margin: 6px 0 10px 0;
+  background: rgba(27, 40, 56, 0.92);
+  border: 1px solid var(--sbt-border);
+  border-radius: var(--sbt-radius);
+  font-family: var(--sbt-font);
+  font-size: 12px;
+  color: var(--sbt-text);
+  box-sizing: border-box;
+}
+
+.sbt-groups-bar-left,
+.sbt-groups-bar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sbt-groups-label {
+  color: var(--sbt-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sbt-groups-select {
+  background: var(--sbt-bg-input);
+  color: var(--sbt-text-bright);
+  border: 1px solid var(--sbt-border);
+  border-radius: var(--sbt-radius);
+  padding: 4px 8px;
+  font-family: var(--sbt-font);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sbt-groups-select:focus {
+  outline: none;
+  border-color: var(--sbt-accent);
+}
+
+.sbt-groups-stats {
+  color: var(--sbt-text-muted);
+  font-size: 11px;
+}
+
+.sbt-group-row-pinned {
+  box-shadow: inset 3px 0 0 var(--sbt-accent);
+  background-color: rgba(102, 192, 244, 0.06);
+}
+
+.sbt-group-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  font-family: var(--sbt-font);
+}
+
+.sbt-group-tag {
+  display: inline-block;
+  font-size: 10px;
+  line-height: 1.3;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+}
+
+.sbt-group-tag-new {
+  background: rgba(91, 163, 43, 0.25);
+  border-color: var(--sbt-green);
+  color: var(--sbt-price-hover);
+  font-weight: 700;
+}
+
+.sbt-group-tag-pinned {
+  background: rgba(102, 192, 244, 0.18);
+  border-color: var(--sbt-accent-dim);
+  color: var(--sbt-accent);
+  font-weight: 600;
+}
+
+.sbt-group-tag-primary {
+  background: rgba(164, 208, 7, 0.14);
+  border-color: rgba(164, 208, 7, 0.4);
+  color: var(--sbt-price);
+  font-weight: 600;
+}
+
+.sbt-group-tag-id {
+  color: var(--sbt-text-muted);
+  font-size: 10px;
+  padding: 1px 2px;
+}
+
+.sbt-group-pin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  margin-right: 6px;
+  height: 24px;
+  padding: 0 9px;
+  background: var(--sbt-bg-input);
+  border: 1px solid var(--sbt-border);
+  color: var(--sbt-text);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sbt-group-pin-btn:hover:not(:disabled) {
+  border-color: var(--sbt-accent);
+  color: var(--sbt-text-bright);
+}
+
+.sbt-group-pin-btn.sbt-group-pin-active {
+  background: rgba(58, 124, 165, 0.45);
+  border-color: var(--sbt-accent);
+  color: var(--sbt-text-bright);
+}
+
+.sbt-groups-modal-list {
+  margin: 4px 0 0 0;
+  padding: 6px 10px 6px 24px;
+  max-height: 150px;
+  overflow-y: auto;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--sbt-border);
+  border-radius: var(--sbt-radius);
+  font-size: 12px;
+  color: var(--sbt-text);
+}
+
+.sbt-groups-modal-list li {
+  margin: 2px 0;
+}
+
+.sbt-groups-modal-more {
+  color: var(--sbt-text-muted);
+  font-style: italic;
+}
+
+/* ── Steam Store Followed Curators Sorter & Bulk Unfollower ── */
+.sbt-curators-bar {
+  margin: 0 0 12px 0;
+}
+
+.sbt-curator-row-pinned {
+  box-shadow: inset 3px 0 0 var(--sbt-accent);
+}
+
+.sbt-curator-meta {
+  margin: 3px 0 5px 0;
+}
+
+.curator_page .profile .actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.sbt-curator-pin-btn {
+  height: 30px;
+  align-self: center;
+  margin: 0 8px;
 }

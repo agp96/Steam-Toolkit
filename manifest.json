@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Steam Badge Tools",
-  "version": "2.5.5",
-  "description": "Advanced badge statistics, mass crafting, booster pack intelligence, card market prices, inventory mass selling, and Steam Store deals/HLTB/OpenCritic/ODS library overlay.",
+  "name": "Steam Toolkit",
+  "version": "2.11.12",
+  "description": "Steam toolkit: badge stats, mass crafter & ASF/STM bots, card & market order/listing prices, inventory mass seller, and a Store bar with .ods library tags, booster bids, ITAD/Fanatical deals, HLTB & OpenCritic.",
   "browser_specific_settings": {
     "gecko": {
       "id": "steambadgetools@agp96",
@@ -17,7 +17,8 @@
     }
   },
   "permissions": [
-    "storage"
+    "storage",
+    "unlimitedStorage"
   ],
   "host_permissions": [
     "*://steamcommunity.com/*",
@@ -75,6 +76,18 @@
         "*://steamcommunity.com/my/inventory*"
       ],
       "js": [
+        "src/inventory_bridge.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_end"
+    },
+    {
+      "matches": [
+        "*://steamcommunity.com/id/*/inventory*",
+        "*://steamcommunity.com/profiles/*/inventory*",
+        "*://steamcommunity.com/my/inventory*"
+      ],
+      "js": [
         "src/shared_utils.js",
         "src/inventory_fees.js",
         "src/inventory_seller.js",
@@ -84,18 +97,6 @@
       "css": [
         "src/styles.css"
       ],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "*://steamcommunity.com/id/*/inventory*",
-        "*://steamcommunity.com/profiles/*/inventory*",
-        "*://steamcommunity.com/my/inventory*"
-      ],
-      "js": [
-        "src/inventory_bridge.js"
-      ],
-      "world": "MAIN",
       "run_at": "document_idle"
     },
     {
@@ -115,11 +116,70 @@
     },
     {
       "matches": [
+        "*://steamcommunity.com/market*"
+      ],
+      "js": [
+        "src/shared_utils.js",
+        "src/market_content.js"
+      ],
+      "css": [
+        "src/styles.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://steamcommunity.com/id/*/games*",
+        "*://steamcommunity.com/profiles/*/games*",
+        "*://steamcommunity.com/my/games*",
+        "*://steamcommunity.com/id/*/followedgames*",
+        "*://steamcommunity.com/profiles/*/followedgames*",
+        "*://steamcommunity.com/my/followedgames*"
+      ],
+      "js": [
+        "src/shared_utils.js",
+        "src/games_content.js"
+      ],
+      "css": [
+        "src/styles.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://steamcommunity.com/id/*/groups*",
+        "*://steamcommunity.com/profiles/*/groups*",
+        "*://steamcommunity.com/my/groups*"
+      ],
+      "js": [
+        "src/shared_utils.js",
+        "src/groups_content.js"
+      ],
+      "css": [
+        "src/styles.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
         "*://store.steampowered.com/app/*"
       ],
       "js": [
         "src/shared_utils.js",
         "src/store_content.js"
+      ],
+      "css": [
+        "src/styles.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://store.steampowered.com/curators/*"
+      ],
+      "js": [
+        "src/shared_utils.js",
+        "src/curators_content.js"
       ],
       "css": [
         "src/styles.css"

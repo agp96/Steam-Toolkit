@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools — Content Script (Entry Point)
+ * Steam Toolkit — Content Script (Entry Point)
  * 
  * Orchestrates: fetch all badge pages → compute → fetch boosters → render.
  * Uses TOTAL XP from .profile_xp_block_xp for accurate calculations.

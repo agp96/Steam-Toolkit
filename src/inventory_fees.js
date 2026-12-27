@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools - Inventory Fees & Currency Utility
+ * Steam Toolkit - Inventory Fees & Currency Utility
  *
  * Implements Steam Community Market fee calculation logic (buyer pays <-> seller receives)
  * and delegates currency symbol & price parsing to SBT_Utils.

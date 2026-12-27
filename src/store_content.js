@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools — Store Page Content Script
+ * Steam Toolkit — Store Page Content Script
  * Single-row 7-block panel with progressive rendering:
  * .ODS | Cards & Booster | Best/Low | Fanatical | Bundles | Main | OpenCritic
  */
