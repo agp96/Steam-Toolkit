@@ -1,6 +1,6 @@
 # Steam Toolkit
 
-**Steam Toolkit** (`v2.11.12`) is a Firefox WebExtension (Manifest V3) that enhances Steam Badges, Gamecards, Followed Games, Profile Groups, Followed Curators, Community Market, Inventory, and Store App pages with trading/market orderbook intelligence, mass crafting, batch unfollowing, group & curator sorting/cleanup, batch selling, local `.ods` game library ownership tags, and aggregated deals/review metadata.
+**Steam Toolkit** (`v2.11.13`) is a Firefox WebExtension (Manifest V3) that enhances Steam Badges, Gamecards, Followed Games, Profile Groups, Followed Curators, Community Market, Inventory, and Store App pages with trading/market orderbook intelligence, mass crafting, batch unfollowing, group & curator sorting/cleanup, batch selling, local `.ods` game library ownership tags, and aggregated deals/review metadata.
 
 ## Features
 
@@ -26,7 +26,7 @@ Enhances active tables on `/market/`, `/market/activelistings`, and `/market/buy
 ### 4. Steam Inventory Mass Seller (`steamcommunity.com/id/*/inventory*`, `/profiles/*/inventory*`, `/my/inventory*`)
 Adds a toolbar (placed below the inventory pagination controls) and batch-selling modal directly on your Steam Inventory:
 - **Range Selection & Fee Accuracy**: Supports **Quick Sell / Select Mode** (`Shift+Click` ranges), **Select Visible Marketable**, and integer-cent Steam + publisher fee math (`buyer pays ↔ seller receives`) across Steam wallet currencies.
-- **Market Pricing & Safe Batch Listing**: Loads prices on demand via `/market/orderbook` and fallbacks (blocking confirmation until prices finish), supports sorting, **Match Market Price**, **Quick Undercut (-0.01)**, total gross/net previews, and sequential listing via `/market/sellitem/` (`1.35s` delay) with cancel support.
+- **Market Pricing & Safe Batch Listing**: Loads prices on demand via `/market/orderbook` and fallbacks (blocking confirmation until prices finish), supports sorting, **Match Market Price**, **Quick Undercut (-0.01)**, total gross/net previews, cross-context item keys (`appid_contextid_assetid`), and sequential listing via `/market/sellitem/` (`1.35s` delay) with HTTP `429` retry, consecutive-error circuit breaker, and cancel support.
 
 ### 5. Steam Store App Pages (`store.steampowered.com/app/*`)
 Injects a single-row 7-block info bar above `#game_area_purchase`:
@@ -40,17 +40,17 @@ Injects a single-row 7-block info bar above `#game_area_purchase`:
 
 ### 6. Steam Followed Games Bulk Unfollow (`steamcommunity.com/id/*/games*`, `/profiles/*/games*`, `/my/games*`, `*/followedgames*`)
 Adds an **Unfollow all (N)** button next to the search bar on your own **Followed** (`?tab=followed`) games tab:
-- Safely unfollows all followed games sequentially through Steam's virtualized list with a confirmation dialog (including a persistent **"Don't show this warning again"** option stored in `browser.storage.local`), live progress counter, **Stop** button, and rate-limit/error skip guards.
+- Safely unfollows all followed games sequentially through Steam's virtualized list with a confirmation dialog (including a persistent **"Don't show this warning again"** option stored in `browser.storage.local` plus a **Reset warning** button when skipped), live progress counter, **Stop** button, and rate-limit/error skip guards.
 
 ### 7. Steam Profile Groups Sorter & Cleanup (`steamcommunity.com/id/*/groups*`, `/profiles/*/groups*`, `/my/groups*`)
 Adds a toolbar below the Groups search bar along with per-group **Pin** controls on your own profile:
 - **Date Tagging & Sorting**: Records an initial baseline of your current groups in `browser.storage.local` (`sbt_groups_state`) and stamps newly detected groups with their entry date (`DD/MM/YY`), allowing sorting by **Pinned first** (default), **ID (newest first)**, **ID (oldest first)**, or **Unpinned first**.
-- **Protected Groups & Batch Leave**: Keeps your primary group (`#primaryGroupBreak`, badged `Favorite Group`) and manually **Pinned** groups protected, and adds **Leave unpinned (N)** with a preview confirmation modal (with a **"Don't show this warning again"** checkbox), active search-filter awareness, **Stop** button, and sequential `/home_process` requests.
+- **Protected Groups & Batch Leave**: Keeps your primary group (`#primaryGroupBreak`, badged `Favorite Group`) and manually **Pinned** groups protected, and adds **Leave unpinned (N)** with a preview confirmation modal (with a **"Don't show this warning again"** checkbox and **Reset warning** control), active search-filter awareness, **Stop** button, and sequential `/home_process` requests.
 
 ### 8. Steam Store Followed Curators (`store.steampowered.com/curators/mycurators*`)
 Adds sorting, pinning, and batch unfollow tools above `#CuratorsRows` on the Store **Followed** curators tab:
 - **Full-List Snapshot & Sorting**: Queries `/dynamicstore/userdata/` (`rgCurators`) once per load so unloaded below-the-fold curators are tracked without false date tags on scroll (`sbt_curators_state` in `browser.storage.local`), stamping newly followed curators with their entry date (`DD/MM/YY`) and sorting loaded cards globally across carousel chunks by **Pinned first** (default), **ID (newest first)**, **ID (oldest first)**, or **Unpinned first**.
-- **Pin, Load All & Safe Unfollow**: Lets you **Pin** permanent curators, click **Load all** when more followed curators exist below the fold, and click **Unfollow unpinned (N)** with a preview confirmation modal (with a **"Don't show this warning again"** checkbox) and sequential `/curators/ajaxfollow` (`follow=0`) calls.
+- **Pin, Load All & Safe Unfollow**: Lets you **Pin** permanent curators, click **Load all** when more followed curators exist below the fold, and click **Unfollow unpinned (N)** with a preview confirmation modal (with a **"Don't show this warning again"** checkbox and **Reset warning** control) and sequential `/curators/ajaxfollow` (`follow=0`) calls.
 
 ## Installation (Firefox)
 

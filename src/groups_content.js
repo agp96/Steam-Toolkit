@@ -30,17 +30,29 @@
   let _targetTotal = 0;
   let _statusNote = '';
   let _applyingDom = false;
-  let _isRendering = false;
-  let _pendingRender = false;
-  let _debounceTimer = null;
 
-  function isSupportedGroupsPage() {
-    return /\/groups\/?$/i.test(window.location.pathname || '');
+  function getOwnAvatarHref() {
+    return SBT_Utils.getOwnProfileIdsFromDom().ownAvatarHref;
   }
 
-  function getLoggedInSteamId() {
-    const match = SBT_Utils.getScriptTextMatch(/\bg_steamID\s*=\s*(['"]?)(\d+)\1/);
-    return match && match[2] && match[2] !== '0' ? match[2] : null;
+  function hasConfirmLeaveActions() {
+    return Boolean(document.querySelector('#search_results .group_block a[onclick*="ConfirmLeaveGroup"]'));
+  }
+
+  function isOwnGroupsPage() {
+    const groupsRoot = document.getElementById('groups_list');
+    if (!groupsRoot) return false;
+
+    const hasBlocks = Boolean(groupsRoot.querySelector('.group_block'));
+    const hasLeaveLinks = hasConfirmLeaveActions();
+    if (hasBlocks && !hasLeaveLinks) {
+      return false;
+    }
+
+    return SBT_Utils.isOwnSteamPage(/\/groups\/?$/i, {
+      fallbackMatch: hasLeaveLinks || undefined,
+      defaultWhenUnknown: false
+    });
   }
 
   function getProfileUrlFromScripts() {
@@ -51,54 +63,6 @@
     } catch (e) {
       return match[1];
     }
-  }
-
-  function getOwnAvatarHref() {
-    const link = document.querySelector(
-      '#global_actions a.user_avatar[href], #account_dropdown a[href*="/id/"], #account_dropdown a[href*="/profiles/"]'
-    );
-    return link ? (link.getAttribute('href') || link.href || '') : '';
-  }
-
-  function hasConfirmLeaveActions() {
-    return Boolean(document.querySelector('#search_results .group_block a[onclick*="ConfirmLeaveGroup"]'));
-  }
-
-  function isOwnGroupsPage() {
-    if (!isSupportedGroupsPage()) return false;
-
-    const path = window.location.pathname || '';
-    const groupsRoot = document.getElementById('groups_list');
-    if (!groupsRoot) return false;
-
-    const hasBlocks = Boolean(groupsRoot.querySelector('.group_block'));
-    const hasLeaveLinks = hasConfirmLeaveActions();
-    if (hasBlocks && !hasLeaveLinks) {
-      return false;
-    }
-
-    if (/^\/my\//i.test(path)) {
-      return Boolean(SBT_Utils.parseSteamSessionId() || hasLeaveLinks || getOwnAvatarHref());
-    }
-
-    if (hasLeaveLinks) return true;
-
-    const profileMatch = path.match(/^\/profiles\/(\d+)\/groups/i);
-    const loggedId = getLoggedInSteamId();
-    if (profileMatch && loggedId) {
-      return profileMatch[1] === loggedId;
-    }
-
-    const vanityMatch = path.match(/^\/id\/([^/?#]+)\/groups/i);
-    if (vanityMatch) {
-      const ownHref = getOwnAvatarHref();
-      const ownVanity = ownHref.match(/\/id\/([^/?#]+)/i);
-      if (ownVanity) {
-        return ownVanity[1].toLowerCase() === vanityMatch[1].toLowerCase();
-      }
-    }
-
-    return false;
   }
 
   function getHomeProcessUrl() {
@@ -279,21 +243,17 @@
     const actions = group.row.querySelector('.actions');
     if (!actions) return;
 
-    let pinBtn = actions.querySelector('.sbt-group-pin-btn');
-    if (group.isPrimary) {
-      if (pinBtn) pinBtn.remove();
-      return;
-    }
-
     const isPinned = isGroupProtected(group, state);
-    if (!pinBtn) {
-      pinBtn = el('button', 'sbt-btn sbt-btn-sm sbt-group-pin-btn');
-      pinBtn.type = 'button';
-      pinBtn.addEventListener('click', async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
+    SBT_Utils.renderTrackedPinButton(actions, {
+      btnClass: 'sbt-group-pin-btn',
+      hidden: group.isPrimary,
+      prepend: true,
+      isPinned,
+      pinnedTitle: 'Pinned (protected from "Leave unpinned") — click to unpin',
+      unpinnedTitle: 'Pin this group so "Leave unpinned" skips it',
+      disabled: _isRunning,
+      onToggle: async () => {
         if (_isRunning || !_state) return;
-
         if (_state.pinnedSet.has(group.numericId)) {
           _state.pinnedSet.delete(group.numericId);
         } else {
@@ -301,17 +261,8 @@
         }
         await SBT_Utils.saveTrackedCollectionState(STORAGE_KEY, _state, STORAGE_MAP_KEY);
         renderAll();
-      });
-      actions.insertBefore(pinBtn, actions.firstChild);
-    }
-
-    pinBtn.textContent = isPinned ? 'Pinned' : 'Pin';
-    pinBtn.setAttribute('aria-pressed', isPinned ? 'true' : 'false');
-    pinBtn.title = isPinned
-      ? 'Pinned (protected from "Leave unpinned") — click to unpin'
-      : 'Pin this group so "Leave unpinned" skips it';
-    pinBtn.classList.toggle('sbt-group-pin-active', isPinned);
-    pinBtn.disabled = _isRunning;
+      }
+    });
   }
 
   function hasActiveSearchFilter() {
@@ -369,6 +320,11 @@
         stopBtn.disabled = true;
       });
 
+      const resetWarnBtn = SBT_Utils.createResetWarningButton(SKIP_CONFIRM_KEY, () => {
+        _statusNote = 'Warning re-enabled';
+        renderAll();
+      });
+
       const leaveBtn = el('button', 'sbt-btn sbt-btn-danger sbt-btn-sm sbt-groups-leave-btn');
       leaveBtn.type = 'button';
       leaveBtn.addEventListener('click', async () => {
@@ -416,11 +372,15 @@
           items: latestTargets.map((t) => t.name + ' (#' + t.numericId + ')'),
           confirmLabel: 'Leave ' + latestTargets.length + ' Group(s)',
           skipStorageKey: SKIP_CONFIRM_KEY,
-          onConfirm: () => runLeaveUnpinned(latestTargets)
+          onConfirm: () => {
+            SBT_Utils.refreshResetWarningButton(resetWarnBtn, SKIP_CONFIRM_KEY);
+            runLeaveUnpinned(latestTargets);
+          }
         });
       });
 
       right.appendChild(statusSpan);
+      right.appendChild(resetWarnBtn);
       right.appendChild(stopBtn);
       right.appendChild(leaveBtn);
 
@@ -436,6 +396,7 @@
 
     const selectEl = bar.querySelector('#' + SORT_SELECT_ID);
     const statsEl = bar.querySelector('.sbt-groups-stats');
+    const resetWarnBtn = bar.querySelector('.sbt-reset-warn-btn');
     const leaveBtn = bar.querySelector('.sbt-groups-leave-btn');
     const stopBtn = bar.querySelector('.sbt-groups-stop-btn');
     const statusEl = bar.querySelector('.sbt-groups-status');
@@ -461,12 +422,14 @@
       leaveBtn.disabled = true;
       stopBtn.style.display = 'inline-flex';
       stopBtn.disabled = _aborted;
+      if (resetWarnBtn) resetWarnBtn.style.display = 'none';
       statusEl.textContent = '';
     } else {
       leaveBtn.textContent = 'Leave unpinned (' + targets.length + ')';
       leaveBtn.disabled = targets.length === 0;
       stopBtn.style.display = 'none';
       stopBtn.disabled = false;
+      if (resetWarnBtn) SBT_Utils.refreshResetWarningButton(resetWarnBtn, SKIP_CONFIRM_KEY);
       statusEl.textContent = _statusNote;
     }
   }
@@ -507,58 +470,25 @@
     params.append('action', 'leaveGroup');
     params.append('groupId', group.groupId64);
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      let res;
-      try {
-        res = await fetch(homeProcessUrl, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-            'X-Requested-With': 'XMLHttpRequest'
-          },
-          body: params.toString()
-        });
-      } catch (err) {
-        return { ok: false, reason: 'Network error' };
-      }
-
-      if (res.status === 429) {
-        if (attempt === 0 && !_aborted) {
-          await SBT_Utils.delay(RATE_LIMIT_DELAY_MS);
-          continue;
-        }
-        return { ok: false, reason: 'Rate limited (429)' };
-      }
-
-      if (!res.ok) {
-        return { ok: false, reason: 'HTTP ' + res.status };
-      }
-
-      let bodyText = '';
-      try {
-        bodyText = await res.text();
-      } catch (e) {
-        return { ok: true };
-      }
-
-      const trimmed = bodyText.trim();
-      if (trimmed.startsWith('{')) {
-        try {
-          const parsed = JSON.parse(trimmed);
-          if (parsed && (parsed.success === false || parsed.success === 0 || parsed.error)) {
-            return { ok: false, reason: parsed.error || 'Request rejected' };
+    return SBT_Utils.postFormWithRateLimitRetry(
+      homeProcessUrl,
+      params.toString(),
+      (trimmed) => {
+        if (trimmed.startsWith('{')) {
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed && (parsed.success === false || parsed.success === 0 || parsed.error)) {
+              return { ok: false, reason: parsed.error || 'Request rejected' };
+            }
+            return { ok: true };
+          } catch (e) {
+            // Fall through to HTML check
           }
-          return { ok: true };
-        } catch (e) {
-          // Fall through to HTML check
         }
-      }
-
-      return checkLeaveResponseHtml(trimmed, group);
-    }
-
-    return { ok: false, reason: 'Rate limited' };
+        return checkLeaveResponseHtml(trimmed, group);
+      },
+      { rateLimitDelayMs: RATE_LIMIT_DELAY_MS, isAbortedFn: () => _aborted }
+    );
   }
 
   async function runLeaveUnpinned(targets) {
@@ -580,58 +510,50 @@
     await renderAll();
 
     let failedCount = 0;
-    let consecutiveFailures = 0;
     let lastError = '';
 
     try {
-      for (let i = 0; i < targets.length; i++) {
-        if (_aborted) break;
-
-        const target = targets[i];
-        if (!target || target.row.dataset.sbtLeft === '1') continue;
-
-        const res = await leaveSingleGroup(target, sessionId, homeProcessUrl);
-        if (res.ok) {
-          _leftCount++;
-          consecutiveFailures = 0;
-          _applyingDom = true;
-          try {
-            target.row.dataset.sbtLeft = '1';
-            target.row.style.display = 'none';
-            target.isLeft = true;
-            target.isHidden = true;
-            const searchResults = document.getElementById('search_results');
-            updateEmptyNoticeVisibility(searchResults);
-          } finally {
-            _applyingDom = false;
-          }
-
-          if (_state && _state.knownItems && _state.knownItems[target.numericId]) {
-            delete _state.knownItems[target.numericId];
-          }
-        } else {
-          failedCount++;
-          consecutiveFailures++;
-          lastError = res.reason || 'Failed';
-          if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-            break;
-          }
-        }
-
-        const groupsRoot = document.getElementById('groups_list');
-        if (groupsRoot) {
-          _applyingDom = true;
-          try {
-            renderToolbar(groupsRoot, collectGroups().groups, _state);
-          } finally {
-            _applyingDom = false;
+      const outcome = await SBT_Utils.runTrackedBatchLoop(
+        targets,
+        (target) => leaveSingleGroup(target, sessionId, homeProcessUrl),
+        {
+          stepDelayMs: STEP_DELAY_MS,
+          maxConsecutiveFailures: MAX_CONSECUTIVE_FAILURES,
+          isAbortedFn: () => _aborted,
+          shouldSkipItemFn: (target) => target.row.dataset.sbtLeft === '1',
+          onItemOutcome: (target, res) => {
+            if (res && res.ok) {
+              _leftCount++;
+              _applyingDom = true;
+              try {
+                target.row.dataset.sbtLeft = '1';
+                target.row.style.display = 'none';
+                target.isLeft = true;
+                target.isHidden = true;
+                updateEmptyNoticeVisibility(document.getElementById('search_results'));
+              } finally {
+                _applyingDom = false;
+              }
+              if (_state && _state.knownItems && _state.knownItems[target.numericId]) {
+                delete _state.knownItems[target.numericId];
+              }
+            }
+          },
+          onStepTick: () => {
+            const groupsRoot = document.getElementById('groups_list');
+            if (groupsRoot) {
+              _applyingDom = true;
+              try {
+                renderToolbar(groupsRoot, collectGroups().groups, _state);
+              } finally {
+                _applyingDom = false;
+              }
+            }
           }
         }
-
-        if (!_aborted && i < targets.length - 1) {
-          await SBT_Utils.delay(STEP_DELAY_MS);
-        }
-      }
+      );
+      failedCount = outcome.failed;
+      lastError = outcome.lastError;
     } finally {
       if (_state) {
         await SBT_Utils.saveTrackedCollectionState(STORAGE_KEY, _state, STORAGE_MAP_KEY);
@@ -648,59 +570,48 @@
     }
   }
 
-  async function renderAll() {
-    if (_isRendering) {
-      _pendingRender = true;
-      return;
-    }
-    _isRendering = true;
-    try {
-      do {
-        _pendingRender = false;
-        if (!isOwnGroupsPage()) return;
+  const scheduler = SBT_Utils.createRenderScheduler(
+    async () => {
+      if (!isOwnGroupsPage()) return;
 
-        const groupsRoot = document.getElementById('groups_list');
-        const { searchResults, groups } = collectGroups();
-        if (!groupsRoot || !searchResults) return;
+      const groupsRoot = document.getElementById('groups_list');
+      const { searchResults, groups } = collectGroups();
+      if (!groupsRoot || !searchResults) return;
 
-        if (!_state) {
-          _state = await SBT_Utils.loadTrackedCollectionState(STORAGE_KEY, STORAGE_MAP_KEY, LEGACY_PREFIX);
+      if (!_state) {
+        _state = await SBT_Utils.loadTrackedCollectionState(STORAGE_KEY, STORAGE_MAP_KEY, LEGACY_PREFIX);
+      }
+
+      await SBT_Utils.syncTrackedCollectionState(
+        STORAGE_KEY,
+        _state,
+        groups.filter((g) => !g.isLeft).map((g) => g.numericId),
+        { allowPrune: true, mapKey: STORAGE_MAP_KEY }
+      );
+
+      _applyingDom = true;
+      try {
+        applySortToDom(searchResults, groups, _state.sortMode, _state);
+        for (const group of groups) {
+          if (group.isLeft) continue;
+          renderRowMeta(group, _state);
+          renderRowActions(group, _state);
         }
+        renderToolbar(groupsRoot, groups, _state);
+      } finally {
+        _applyingDom = false;
+      }
+    },
+    () => _applyingDom || _isRunning,
+    DEBOUNCE_MS
+  );
 
-        await SBT_Utils.syncTrackedCollectionState(
-          STORAGE_KEY,
-          _state,
-          groups.filter((g) => !g.isLeft).map((g) => g.numericId),
-          { allowPrune: true, mapKey: STORAGE_MAP_KEY }
-        );
-
-        _applyingDom = true;
-        try {
-          applySortToDom(searchResults, groups, _state.sortMode, _state);
-          for (const group of groups) {
-            if (group.isLeft) continue;
-            renderRowMeta(group, _state);
-            renderRowActions(group, _state);
-          }
-          renderToolbar(groupsRoot, groups, _state);
-        } finally {
-          _applyingDom = false;
-        }
-      } while (_pendingRender);
-    } finally {
-      _isRendering = false;
-    }
+  function renderAll() {
+    return scheduler.run();
   }
 
   function scheduleRender() {
-    if (_applyingDom) return;
-    if (_debounceTimer !== null) clearTimeout(_debounceTimer);
-    _debounceTimer = setTimeout(() => {
-      _debounceTimer = null;
-      if (!_isRunning) {
-        renderAll();
-      }
-    }, DEBOUNCE_MS);
+    scheduler.schedule();
   }
 
   function init() {

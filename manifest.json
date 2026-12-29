@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Steam Toolkit",
-  "version": "2.11.12",
+  "version": "2.11.13",
   "description": "Steam toolkit: badge stats, mass crafter & ASF/STM bots, card & market order/listing prices, inventory mass seller, and a Store bar with .ods library tags, booster bids, ITAD/Fanatical deals, HLTB & OpenCritic.",
   "browser_specific_settings": {
     "gecko": {

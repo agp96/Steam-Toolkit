@@ -161,47 +161,44 @@ const SBT_ODS = (() => {
         const isRowEmpty = cells.every(c => !c);
 
         if (!isRowEmpty) {
-          const repeatLimit = Math.min(rowsRepeated, 50);
-          for (let repeatIdx = 0; repeatIdx < repeatLimit; repeatIdx++) {
+          // Repeated rows carry identical cell content, so processing once per non-empty row suffices
+          // 1. Columna 0 (A): Xbox
+          const c0 = (cells[0] || '').trim();
+          if (c0 && c0.toLowerCase() !== 'xbox' && !isStatCell(c0)) {
+            addGameToMap(c0, 'Xbox');
+          }
 
-            // 1. Columna 0 (A): Xbox
-            const c0 = (cells[0] || '').trim();
-            if (c0 && c0.toLowerCase() !== 'xbox' && !isStatCell(c0)) {
-              addGameToMap(c0, 'Xbox');
+          // 2. Columna 4 (E): Steam
+          const c4 = (cells[4] || '').trim();
+          if (c4 && c4.toLowerCase() !== 'steam' && !isStatCell(c4)) {
+            addGameToMap(c4, 'Steam');
+          }
+
+          // 3. Columna 8 (I): Epic Games
+          const c8 = (cells[8] || '').trim();
+          if (c8 && c8.toLowerCase() !== 'epic games' && !isStatCell(c8)) {
+            addGameToMap(c8, 'Epic Games');
+          }
+
+          // 4. Columna 11 (L): Multi-plataforma (Rockstar, Battle.net, Meta, EA, Ubisoft, Amazon)
+          const c11 = (cells[11] || '').trim();
+          if (c11) {
+            const lower11 = c11.toLowerCase();
+            if (SECTION_HEADERS_COL11[lower11]) {
+              activePlat11 = SECTION_HEADERS_COL11[lower11];
+            } else if (activePlat11 && !isStatCell(c11)) {
+              addGameToMap(c11, activePlat11);
             }
+          }
 
-            // 2. Columna 4 (E): Steam
-            const c4 = (cells[4] || '').trim();
-            if (c4 && c4.toLowerCase() !== 'steam' && !isStatCell(c4)) {
-              addGameToMap(c4, 'Steam');
-            }
-
-            // 3. Columna 8 (I): Epic Games
-            const c8 = (cells[8] || '').trim();
-            if (c8 && c8.toLowerCase() !== 'epic games' && !isStatCell(c8)) {
-              addGameToMap(c8, 'Epic Games');
-            }
-
-            // 4. Columna 11 (L): Multi-plataforma (Rockstar, Battle.net, Meta, EA, Ubisoft, Amazon)
-            const c11 = (cells[11] || '').trim();
-            if (c11) {
-              const lower11 = c11.toLowerCase();
-              if (SECTION_HEADERS_COL11[lower11]) {
-                activePlat11 = SECTION_HEADERS_COL11[lower11];
-              } else if (activePlat11 && !isStatCell(c11)) {
-                addGameToMap(c11, activePlat11);
-              }
-            }
-
-            // 5. Columna 15 (P): Multi-plataforma (Indiegala, GOG)
-            const c15 = (cells[15] || '').trim();
-            if (c15) {
-              const lower15 = c15.toLowerCase();
-              if (SECTION_HEADERS_COL15[lower15]) {
-                activePlat15 = SECTION_HEADERS_COL15[lower15];
-              } else if (activePlat15 && !isStatCell(c15)) {
-                addGameToMap(c15, activePlat15);
-              }
+          // 5. Columna 15 (P): Multi-plataforma (Indiegala, GOG)
+          const c15 = (cells[15] || '').trim();
+          if (c15) {
+            const lower15 = c15.toLowerCase();
+            if (SECTION_HEADERS_COL15[lower15]) {
+              activePlat15 = SECTION_HEADERS_COL15[lower15];
+            } else if (activePlat15 && !isStatCell(c15)) {
+              addGameToMap(c15, activePlat15);
             }
           }
         }
@@ -287,7 +284,7 @@ const SBT_ODS = (() => {
 
       const fileName = decoder.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + fileNameLen));
 
-      if (fileName === 'content.xml') {
+      if (fileName.replace(/^\.\//, '').toLowerCase() === 'content.xml') {
         if (compressedSize === 0xffffffff || localHeaderOffset === 0xffffffff) {
           throw new Error('Zip64 .ods files are not supported.');
         }
@@ -374,12 +371,11 @@ const SBT_ODS = (() => {
           if (queryNums !== keyNums) continue;
           if (queryHasVr !== /\bvr\b/.test(key)) continue;
 
-          // Evitar falsos positivos entre juego base y spin-off sin número (ej. Hollow Knight -> Silksong)
+          // Evitar falsos positivos entre juego base y spin-off (ej. Final Fantasy 7 -> Crisis Core)
           const tail = longer.slice(shorter.length).trim();
           const tailWords = tail.split(/\s+/);
           const hasSafeEditionTail = tailWords.every((w) => SAFE_PREFIX_SUFFIX_WORDS.has(w));
-          const hasSequelNumberInShorter = /\d/.test(shorter);
-          if (!hasSafeEditionTail && !hasSequelNumberInShorter) continue;
+          if (!hasSafeEditionTail) continue;
 
           gamesMap[key].platforms.forEach(p => matchedPlatforms.add(p));
           if (!bestOriginalTitle) bestOriginalTitle = gamesMap[key].originalTitle;

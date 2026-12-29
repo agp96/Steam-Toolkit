@@ -422,18 +422,7 @@ const SBT_Parser = (() => {
    * @returns {string|null}
    */
   function parseSessionId() {
-    const scripts = document.querySelectorAll('script');
-    for (const script of scripts) {
-      const text = script.textContent || '';
-      const match = text.match(/g_sessionID\s*=\s*"([^"]+)"/);
-      if (match) return match[1];
-    }
-    const cookies = document.cookie.split(';');
-    for (const cookie of cookies) {
-      const [name, value] = cookie.trim().split('=');
-      if (name === 'sessionid') return value;
-    }
-    return null;
+    return SBT_Utils.parseSteamSessionId();
   }
 
   /**
@@ -455,31 +444,13 @@ const SBT_Parser = (() => {
    * @returns {boolean}
    */
   function isOwnProfile() {
-    if (window.location.pathname.startsWith('/my/')) return true;
-    const cfg = (typeof SBT_Utils !== 'undefined' && SBT_Utils.parseApplicationConfig)
-      ? SBT_Utils.parseApplicationConfig()
-      : { loggedIn: false, steamId: null };
-
-    if (!cfg.loggedIn) return false;
-
-    const pageUser = parseUserId();
-    if (!pageUser) return false;
-    if (pageUser.type === 'steamid64' && cfg.steamId) {
-      return pageUser.id === String(cfg.steamId);
+    if (typeof SBT_Utils.isOwnSteamPage === 'function') {
+      return SBT_Utils.isOwnSteamPage(null, {
+        fallbackMatch: Boolean(document.querySelector('.badge_craft_button')),
+        defaultWhenUnknown: false
+      });
     }
-
-    const avatarLink = document.querySelector('#global_actions a.user_avatar[href], #account_dropdown a[href*="/id/"], #account_dropdown a[href*="/profiles/"]');
-    const ownHref = avatarLink ? (avatarLink.getAttribute('href') || avatarLink.href || '') : '';
-    if (pageUser.type === 'customurl' && ownHref) {
-      const m = ownHref.match(/\/id\/([^/]+)/);
-      if (m) return m[1].toLowerCase() === pageUser.id.toLowerCase();
-    }
-    if (pageUser.type === 'steamid64' && ownHref) {
-      const m = ownHref.match(/\/profiles\/(\d+)/);
-      if (m) return m[1] === pageUser.id;
-    }
-
-    return Boolean(document.querySelector('.badge_craft_button'));
+    return window.location.pathname.startsWith('/my/') || Boolean(document.querySelector('.badge_craft_button'));
   }
 
   function extractMaxPageNumber(doc, selector) {

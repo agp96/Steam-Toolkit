@@ -19,8 +19,12 @@
     items: []
   };
 
-  const _itemDictByAssetId = new Map();
-  const _selectedItemsMap = new Map(); // assetid -> item snapshot
+  const _itemDictByKey = new Map();
+  const _selectedItemsMap = new Map(); // appid_contextid_assetid -> item snapshot
+
+  function makeItemKey(appid, contextid, assetid) {
+    return String(appid || '') + '_' + String(contextid || '') + '_' + String(assetid || '');
+  }
   let _isSelectMode = false;
   let _ownInventory = true;
   let _lastClickedHolder = null;
@@ -74,8 +78,8 @@
     const viewerId = data.viewerSteamId || (pageCfg && pageCfg.steamId) || null;
     const ownerId = data.activeInventory && data.activeInventory.steamid;
     if (!viewerId) return false;
-    if (ownerId && String(ownerId) !== String(viewerId)) return false;
-    return true;
+    if (ownerId) return String(ownerId) === String(viewerId);
+    return isOwnInventoryUrl(pageCfg);
   }
 
   function disableForForeignInventory() {
@@ -110,18 +114,29 @@
     }
     _bridgeData = data;
     data.items.forEach((item) => {
-      const id = String(item.assetid);
-      const existing = _itemDictByAssetId.get(id);
+      const key = makeItemKey(item.appid, item.contextid, item.assetid);
+      const existing = _itemDictByKey.get(key);
       // Avoid overwriting a previously resolved item name with an incomplete snapshot
       const merged = (existing && !item.market_hash_name && existing.market_hash_name)
         ? { ...existing, ...item, name: existing.name, market_hash_name: existing.market_hash_name }
         : item;
-      _itemDictByAssetId.set(id, merged);
-      if (_selectedItemsMap.has(id)) {
-        _selectedItemsMap.set(id, merged);
+      _itemDictByKey.set(key, merged);
+      if (_selectedItemsMap.has(key)) {
+        _selectedItemsMap.set(key, merged);
       }
     });
+    syncSelectedHolderClasses();
     return _ownInventory;
+  }
+
+  function syncSelectedHolderClasses() {
+    const holders = document.querySelectorAll('.itemHolder');
+    holders.forEach((holder) => {
+      const info = extractAssetInfoFromElement(holder);
+      if (!info) return;
+      const key = makeItemKey(info.appid, info.contextid, info.assetid);
+      holder.classList.toggle('sbt-item-selected', _selectedItemsMap.has(key));
+    });
   }
 
   function extractAssetInfoFromElement(elem) {
@@ -150,11 +165,12 @@
     const info = extractAssetInfoFromElement(holder);
     if (!info) return;
 
-    const isSelected = _selectedItemsMap.has(info.assetid);
+    const itemKey = makeItemKey(info.appid, info.contextid, info.assetid);
+    const isSelected = _selectedItemsMap.has(itemKey);
     const targetState = forceState !== null ? forceState : !isSelected;
 
     if (targetState) {
-      const existingItem = _itemDictByAssetId.get(info.assetid);
+      const existingItem = _itemDictByKey.get(itemKey);
       if (existingItem && (existingItem.marketable === false || existingItem.marketable === 0)) {
         return;
       }
@@ -167,13 +183,13 @@
         market_hash_name: '',
         marketable: true
       };
-      _selectedItemsMap.set(info.assetid, itemSnapshot);
+      _selectedItemsMap.set(itemKey, itemSnapshot);
       holder.classList.add('sbt-item-selected');
       if (!existingItem) {
         syncInventoryData();
       }
     } else {
-      _selectedItemsMap.delete(info.assetid);
+      _selectedItemsMap.delete(itemKey);
       holder.classList.remove('sbt-item-selected');
     }
 
@@ -197,8 +213,9 @@
       if (lastIndex !== -1) {
         const start = Math.min(currentIndex, lastIndex);
         const end = Math.max(currentIndex, lastIndex);
-        const clickedId = extractAssetInfoFromElement(holder)?.assetid;
-        const shouldSelect = !clickedId || !_selectedItemsMap.has(clickedId);
+        const clickedInfo = extractAssetInfoFromElement(holder);
+        const clickedKey = clickedInfo ? makeItemKey(clickedInfo.appid, clickedInfo.contextid, clickedInfo.assetid) : null;
+        const shouldSelect = !clickedKey || !_selectedItemsMap.has(clickedKey);
 
         for (let i = start; i <= end; i++) {
           toggleItemSelection(allHolders[i], shouldSelect);
@@ -218,7 +235,7 @@
       holders.forEach((holder) => {
         const info = extractAssetInfoFromElement(holder);
         if (!info) return;
-        const item = _itemDictByAssetId.get(info.assetid);
+        const item = _itemDictByKey.get(makeItemKey(info.appid, info.contextid, info.assetid));
         if (item && item.marketable) {
           toggleItemSelection(holder, true);
         }
@@ -253,8 +270,8 @@
 
     const selectedList = [];
     let incompleteCount = 0;
-    _selectedItemsMap.forEach((storedItem, assetid) => {
-      const item = _itemDictByAssetId.get(assetid) || storedItem;
+    _selectedItemsMap.forEach((storedItem, key) => {
+      const item = _itemDictByKey.get(key) || storedItem;
       if (!item) return;
       if (!item.market_hash_name) {
         if (item.marketable !== false && item.marketable !== 0) incompleteCount++;
@@ -378,8 +395,14 @@
       (current, total, item, res) => {
         callbacks.onProgress(current, total, item, res, item._rowState);
         if (res.success) {
-          _selectedItemsMap.delete(String(item.assetid));
-          const keyId = item.appid + '_' + item.contextid + '_' + item.assetid;
+          const keyId = makeItemKey(item.appid, item.contextid, item.assetid);
+          _selectedItemsMap.delete(keyId);
+          const stored = _itemDictByKey.get(keyId);
+          if (stored && Number(stored.amount) > 1) {
+            _itemDictByKey.set(keyId, { ...stored, amount: Number(stored.amount) - 1 });
+          } else {
+            _itemDictByKey.delete(keyId);
+          }
           const itemNode = document.getElementById('item' + keyId) || document.getElementById(keyId);
           const holder = itemNode ? itemNode.closest('.itemHolder') : null;
           if (holder) {
@@ -421,23 +444,9 @@
     invWrapper.addEventListener('click', handleInventoryClickCapture, true);
   }
 
-  function isOwnInventoryUrl(pageCfg) {
-    const path = window.location.pathname || '';
-    if (path.startsWith('/my/')) return true;
-
-    const profileMatch = path.match(/\/profiles\/(\d+)\/inventory/);
-    if (profileMatch && pageCfg && pageCfg.steamId) {
-      return profileMatch[1] === String(pageCfg.steamId);
-    }
-
-    const customMatch = path.match(/\/id\/([^/?#]+)\/inventory/);
-    if (customMatch) {
-      const avatarLink = document.querySelector('#global_actions a.user_avatar[href], #account_dropdown a[href*="/id/"]');
-      const ownHref = avatarLink ? (avatarLink.getAttribute('href') || avatarLink.href || '') : '';
-      const ownCustom = ownHref.match(/\/id\/([^/?#]+)/);
-      if (ownCustom) {
-        return ownCustom[1].toLowerCase() === customMatch[1].toLowerCase();
-      }
+  function isOwnInventoryUrl() {
+    if (typeof SBT_Utils.isOwnSteamPage === 'function') {
+      return SBT_Utils.isOwnSteamPage(/\/inventory/i, { defaultWhenUnknown: true });
     }
     return true;
   }

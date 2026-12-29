@@ -18,6 +18,7 @@
 
   const CACHE_TTL_OK_MS = 10 * 60 * 1000;
   const CACHE_TTL_PARTIAL_MS = 60 * 1000;
+  const MAX_MEMORY_CACHE_ENTRIES = 1000;
   const ORDERBOOK_DELAY_MS = 500;
   const BADGE_FETCH_DELAY_MS = 350;
   const FALLBACK_DELAY_MS = 2000;
@@ -232,7 +233,7 @@
   function isFreshWithinWindow(data) {
     if (!data) return false;
     const fetchedAt = Number(data.fetchedAt) || 0;
-    if (fetchedAt <= 0) return true;
+    if (!Number.isFinite(fetchedAt) || fetchedAt <= 0) return false;
     return (Date.now() - fetchedAt) < CACHE_TTL_OK_MS;
   }
 
@@ -241,29 +242,24 @@
     return (!needsSell || isSellDataComplete(data)) && (!needsBuy || isBuyDataComplete(data));
   }
 
-  function countCompletenessScore(data) {
-    if (!data || (data.status !== 'ok' && data.status !== 'no_listings')) return -1;
-    let score = 0;
-    if (data.status === 'ok' && data.lowestSellCents > 0) score += 1;
-    if (typeof data.qtyAtLowest === 'number' && data.qtyAtLowest > 0) score += 1;
-    if (typeof data.totalListings === 'number' && data.totalListings > 0) score += 1;
-    if (data.highestBuyCents > 0) score += 1;
-    if (typeof data.qtyAtHighestBuy === 'number' && data.qtyAtHighestBuy > 0) score += 1;
-    if (typeof data.totalBuyOrders === 'number' && data.totalBuyOrders >= 0) score += 1;
-    return score;
+  function chooseBetterPriceData(fresh, fallback) {
+    return SBT_Utils.chooseBetterPriceData(fresh, fallback, { isFallbackFresh: isFreshWithinWindow });
   }
 
-  function chooseBetterPriceData(fresh, fallback) {
-    if (!fallback) return fresh;
-    if (!fresh) return fallback;
-    if (fresh.status === 'ok' || fresh.status === 'no_listings') {
-      const freshScore = countCompletenessScore(fresh);
-      const fallbackScore = countCompletenessScore(fallback);
-      if (freshScore > fallbackScore) return fresh;
-      if (freshScore < fallbackScore && isFreshWithinWindow(fallback)) return fallback;
-      return fresh;
+  function setMemoryCacheEntry(key, data, expiresAt) {
+    if (_memoryCache.size >= MAX_MEMORY_CACHE_ENTRIES && !_memoryCache.has(key)) {
+      const now = Date.now();
+      for (const [k, v] of _memoryCache.entries()) {
+        if (!v || v.expiresAt <= now) {
+          _memoryCache.delete(k);
+        }
+      }
+      if (_memoryCache.size >= MAX_MEMORY_CACHE_ENTRIES) {
+        const oldestKey = _memoryCache.keys().next().value;
+        if (oldestKey !== undefined) _memoryCache.delete(oldestKey);
+      }
     }
-    return fallback;
+    _memoryCache.set(key, { data, expiresAt });
   }
 
   function saveCachedPrice(key, data, needsSell, needsBuy) {
@@ -276,10 +272,7 @@
     const isComplete = (!needsSell || isSellDataComplete(stored)) && (!needsBuy || isBuyDataComplete(stored));
     const ttlMs = isComplete ? CACHE_TTL_OK_MS : CACHE_TTL_PARTIAL_MS;
 
-    _memoryCache.set(key, {
-      data: stored,
-      expiresAt: Date.now() + ttlMs
-    });
+    setMemoryCacheEntry(key, stored, Date.now() + ttlMs);
     SBT_Utils.saveMarketSessionCache(key, stored, ttlMs);
   }
 
@@ -429,7 +422,7 @@
         const infoText = infoNode
           ? (infoNode.getAttribute('content') || infoNode.textContent || '')
           : '';
-        const lvMatch = infoText.match(/(?:Level|Nivel|de nivel)\s+(\d+)/i);
+        const lvMatch = infoText.match(/(?:Level|Nivel|de nivel|N[íi]vel|Niveau|Stufe|Livello|Poziom|\u0423\u0440\u043E\u0432\u0435\u043D\u044C)\s+(\d+)/i);
         if (lvMatch) level = parseInt(lvMatch[1], 10) || 0;
 
         if (total === 0) {
@@ -438,7 +431,7 @@
             doc.querySelector('meta[name="Description"]')?.getAttribute('content') || ''
           ];
           for (const txt of fallbackSources) {
-            const countMatch = txt.match(/(\d+)\s+(?:de|of)\s+(\d+)/i);
+            const countMatch = txt.match(/(\d+)\s+(?:de|of|von|sur|di|z|\u0438\u0437)\s+(\d+)/i);
             if (countMatch) {
               owned = parseInt(countMatch[1], 10) || 0;
               total = parseInt(countMatch[2], 10) || 0;
@@ -466,14 +459,14 @@
       } else {
         const metaMatch = html.match(/<meta[^>]+name=["']Description["'][^>]+content=["']([^"']+)["']/i);
         const descText = (metaMatch && metaMatch[1]) || html;
-        const countMatch = descText.match(/(\d+)\s+(?:de|of)\s+(\d+)\s*(?:cromos|cartas|cards)?/i);
+        const countMatch = descText.match(/(\d+)\s+(?:de|of|von|sur|di|z|\u0438\u0437)\s+(\d+)\s*(?:cromos|cartas|cards|Karten|cartes|carte|kart|\u043A\u0430\u0440\u0442\u043E\u0447\u0435\u043A)?/i);
         if (countMatch) {
           owned = parseInt(countMatch[1], 10) || 0;
           total = parseInt(countMatch[2], 10) || 0;
         }
       }
       if (!level) {
-        const lvHtml = html.match(/(?:Level|Nivel|de nivel)\s+(\d+)/i);
+        const lvHtml = html.match(/(?:Level|Nivel|de nivel|N[íi]vel|Niveau|Stufe|Livello|Poziom|\u0423\u0440\u043E\u0432\u0435\u043D\u044C)\s+(\d+)/i);
         if (lvHtml) level = parseInt(lvHtml[1], 10) || 0;
       }
       if (!hasCraftBtn) {
@@ -520,10 +513,7 @@
   function saveCachedBadge(key, data) {
     if (!data || (data.status !== 'ok' && data.status !== 'no_cards')) return;
     const stored = data.fetchedAt ? data : { ...data, fetchedAt: Date.now() };
-    _memoryCache.set(key, {
-      data: stored,
-      expiresAt: Date.now() + CACHE_TTL_OK_MS
-    });
+    setMemoryCacheEntry(key, stored, Date.now() + CACHE_TTL_OK_MS);
     SBT_Utils.saveMarketSessionCache(key, stored, CACHE_TTL_OK_MS);
   }
 
@@ -831,7 +821,7 @@
       if (cachedBadge && (cachedBadge.status === 'ok' || cachedBadge.status === 'no_cards')) {
         const fetchedAt = Number(cachedBadge.fetchedAt) || Date.now();
         const memExpires = Math.max(1000, CACHE_TTL_OK_MS - Math.max(0, Date.now() - fetchedAt));
-        _memoryCache.set(bTask.badgeKey, { data: cachedBadge, expiresAt: Date.now() + memExpires });
+        setMemoryCacheEntry(bTask.badgeKey, cachedBadge, Date.now() + memExpires);
         bTask.rows.forEach((r) => renderRowBadge(r, cachedBadge));
       } else {
         badgeToFetch.push(bTask);
@@ -857,7 +847,7 @@
       if (bestCached && isDataCompleteForNeeds(bestCached, task.needsSell, task.needsBuy)) {
         const fetchedAt = Number(bestCached.fetchedAt) || Date.now();
         const memExpires = Math.max(1000, CACHE_TTL_OK_MS - Math.max(0, Date.now() - fetchedAt));
-        _memoryCache.set(task.cacheKey, { data: bestCached, expiresAt: Date.now() + memExpires });
+        setMemoryCacheEntry(task.cacheKey, bestCached, Date.now() + memExpires);
         task.rows.forEach((r) => renderRowMeta(r, bestCached, context));
         recordFetchedTimestamp(fetchedAt);
         completedTasks++;
@@ -964,34 +954,40 @@
 
     if (runId !== _activeRunId) return;
 
-    // Fetch missing /games/card badge progress for Buy Orders politely after orderbook pricing
-    for (let i = 0; i < badgeToFetch.length; i++) {
-      if (runId !== _activeRunId) return;
-      const bTask = badgeToFetch[i];
+    // Skip badge lookups if market orderbook requests just triggered rate limiting
+    if (!hitRateLimit) {
+      for (let i = 0; i < badgeToFetch.length; i++) {
+        if (runId !== _activeRunId) return;
+        const bTask = badgeToFetch[i];
 
-      const badgeRes = await fetchGamecardBadgeProgress(bTask.gamecardsUrl);
-      if (runId !== _activeRunId) return;
+        const badgeRes = await fetchGamecardBadgeProgress(bTask.gamecardsUrl);
+        if (runId !== _activeRunId) return;
 
-      if (badgeRes.status === 'rate_limited') {
-        break;
-      }
+        if (badgeRes.status === 'rate_limited') {
+          hitRateLimit = true;
+          break;
+        }
 
-      if (badgeRes.status === 'ok' || badgeRes.status === 'no_cards') {
-        const withTs = { ...badgeRes, fetchedAt: Date.now() };
-        saveCachedBadge(bTask.badgeKey, withTs);
-        bTask.rows.forEach((r) => renderRowBadge(r, withTs));
-      }
+        if (badgeRes.status === 'ok' || badgeRes.status === 'no_cards') {
+          const withTs = { ...badgeRes, fetchedAt: Date.now() };
+          saveCachedBadge(bTask.badgeKey, withTs);
+          bTask.rows.forEach((r) => renderRowBadge(r, withTs));
+        }
 
-      if (i < badgeToFetch.length - 1) {
-        try {
-          await SBT_Utils.delay(BADGE_FETCH_DELAY_MS, abortController.signal);
-        } catch (err) {
-          if (err && err.name === 'AbortError') return;
+        if (i < badgeToFetch.length - 1) {
+          try {
+            await SBT_Utils.delay(BADGE_FETCH_DELAY_MS, abortController.signal);
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+          }
         }
       }
     }
 
     if (runId !== _activeRunId) return;
+    if (typeof SBT_Utils.flushMarketSessionCache === 'function') {
+      SBT_Utils.flushMarketSessionCache();
+    }
     _isFetching = false;
     updateFloatingBar(completedTasks, allTasks.length, false, hitRateLimit, oldestFetchedAt);
   }

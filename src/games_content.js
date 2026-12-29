@@ -12,12 +12,14 @@
   const el = SBT_Utils.el;
   const WRAP_ID = 'sbt-games-unfollow-wrap';
   const SKIP_CONFIRM_KEY = 'sbt_skip_confirm_games_unfollow';
-  const UNFOLLOW_LABEL_RE = /^(?:dejar de seguir|unfollow|ne plus suivre|nicht mehr folgen|non seguire pi\u00F9|deixar de seguir|przesta\u0144 obserwowa\u0107|\u043F\u0435\u0440\u0435\u0441\u0442\u0430\u0442\u044C \u043E\u0442\u0441\u043B\u0435\u0436\u0438\u0432\u0430\u0442\u044C)$/i;
+  const UNFOLLOW_LABEL_RE = /^(?:dejar de seguir|unfollow|ne plus suivre|nicht mehr folgen|non seguire pi\u00F9|deixar de seguir|przesta\u0144 obserwowa\u0107|\u043F\u0435\u0440\u0435\u0441\u0442\u0430\u0442\u044C \u043E\u0442\u0441\u043B\u0435\u0436\u0438\u0432\u0430\u0442\u044C|\u30D5\u30A9\u30ED\u30FC\u89E3\u9664|\u53D6\u6D88\u5173\u6CE8|\u53D6\u6D88\u8FFD\u8E64|\uD314\uB85C\uC6B0 \uCDE8\uC18C|takibi b\u0131rak|niet meer volgen|sluta f\u00F6lja|slutt \u00E5 f\u00F8lge|f\u00F8lg ikke l\u00E6ngere|lopeta seuraaminen|k\u00F6vet\u00E9s le\u00E1ll\u00EDt\u00E1sa|p\u0159estat sledovat)$/i;
+  const PRIVATE_OR_OTHER_RE = /^(?:marcar como privado|mark as private|ocultar este juego|hide this game|a\u00F1adir a una colecci\u00F3n|add to collection)/i;
   const STEP_DELAY_MS = 400;
   const POPOVER_FALLBACK_AFTER_MS = 1400;
   const ROW_REMOVAL_TIMEOUT_MS = 4000;
   const POLL_INTERVAL_MS = 80;
   const MAX_CONSECUTIVE_FAILURES = 3;
+  const MAX_EMPTY_WAITS = 3;
 
   let _isRunning = false;
   let _isCheckingConfirm = false;
@@ -28,50 +30,7 @@
   let _debounceTimer = null;
 
   function isOwnGamesPage() {
-    const path = window.location.pathname || '';
-    if (!/\/(?:games|followedgames)\/?$/i.test(path)) return false;
-
-    const appConfigEl = document.getElementById('application_config');
-    const rawUserInfo = appConfigEl ? SBT_Utils.parseJsonAttribute(appConfigEl, 'data-userinfo') : null;
-    if (rawUserInfo && !Array.isArray(rawUserInfo) && rawUserInfo.logged_in === false) {
-      return false;
-    }
-
-    if (/^\/my\//i.test(path)) return true;
-
-    const cfg = SBT_Utils.parseApplicationConfig();
-    const profileMatch = path.match(/\/profiles\/(\d+)\/(?:games|followedgames)/i);
-    if (profileMatch && cfg && cfg.steamId) {
-      return profileMatch[1] === String(cfg.steamId);
-    }
-
-    const vanityMatch = path.match(/\/id\/([^/?#]+)\/(?:games|followedgames)/i);
-    const settingsLink = document.querySelector('a[href*="/edit/settings"]');
-    if (vanityMatch) {
-      const avatarLink = document.querySelector(
-        '#global_actions a.user_avatar[href], #account_dropdown a[href*="/id/"], .responsive_menu_user_area a[href*="/id/"]'
-      );
-      const ownHref = avatarLink ? (avatarLink.getAttribute('href') || avatarLink.href || '') : '';
-      const ownVanity = ownHref.match(/\/id\/([^/?#]+)/i);
-      if (ownVanity) {
-        return ownVanity[1].toLowerCase() === vanityMatch[1].toLowerCase();
-      }
-      if (settingsLink) {
-        const sHref = settingsLink.getAttribute('href') || settingsLink.href || '';
-        const sVanity = sHref.match(/\/id\/([^/?#]+)/i);
-        if (sVanity) {
-          return sVanity[1].toLowerCase() === vanityMatch[1].toLowerCase();
-        }
-      }
-    }
-
-    if (profileMatch && settingsLink) {
-      const sHref = settingsLink.getAttribute('href') || settingsLink.href || '';
-      const sProf = sHref.match(/\/profiles\/(\d+)/i);
-      if (sProf) return sProf[1] === profileMatch[1];
-    }
-
-    return Boolean(settingsLink && !vanityMatch && !profileMatch);
+    return SBT_Utils.isOwnSteamPage(/\/(?:games|followedgames)\/?$/i, { defaultWhenUnknown: false });
   }
 
   function isFollowedTab() {
@@ -162,7 +121,7 @@
 
       // Language-independent fallback inside the row's "..." action menu
       const isActionMenu = Boolean(pop.querySelector('a[href*="store.steampowered.com/news/"], a[href*="/forum/"]'));
-      if (isActionMenu) {
+      if (isActionMenu && buttons.length >= 2 && !PRIVATE_OR_OTHER_RE.test((buttons[0].textContent || '').trim())) {
         return { popover: pop, unfollowBtn: buttons[0] };
       }
     }
@@ -274,7 +233,9 @@
           return;
         }
 
-        const countLabel = latestEffective !== null ? latestEffective.toLocaleString() : 'all rendered';
+        const countLabel = hasFilter
+          ? (latestRows.length.toLocaleString() + ' visible')
+          : (latestEffective !== null ? latestEffective.toLocaleString() : 'all rendered');
         const warnings = [];
         if (hasFilter) {
           warnings.push('A search filter is active: only games matching the current search text are shown and will be unfollowed.');
@@ -286,7 +247,10 @@
           warnings,
           confirmLabel: 'Unfollow All',
           skipStorageKey: SKIP_CONFIRM_KEY,
-          onConfirm: () => runUnfollowAll()
+          onConfirm: () => {
+            SBT_Utils.refreshResetWarningButton(resetWarnBtn, SKIP_CONFIRM_KEY);
+            runUnfollowAll();
+          }
         });
       });
 
@@ -297,10 +261,16 @@
         stopBtn.disabled = true;
       });
 
+      const resetWarnBtn = SBT_Utils.createResetWarningButton(SKIP_CONFIRM_KEY, () => {
+        _statusNote = 'Warning re-enabled';
+        renderControl();
+      });
+
       const statusSpan = el('span', 'sbt-games-unfollow-status');
 
       wrap.appendChild(mainBtn);
       wrap.appendChild(stopBtn);
+      wrap.appendChild(resetWarnBtn);
       wrap.appendChild(statusSpan);
 
       const sortList = isInlineControlsBar ? anchor.barPanel.querySelector('ul') : null;
@@ -315,6 +285,7 @@
 
     const mainBtn = wrap.querySelector('.sbt-games-unfollow-btn');
     const stopBtn = wrap.querySelector('.sbt-games-stop-btn');
+    const resetWarnBtn = wrap.querySelector('.sbt-reset-warn-btn');
     const statusSpan = wrap.querySelector('.sbt-games-unfollow-status');
 
     const tabCount = getFollowedCount();
@@ -327,12 +298,14 @@
       mainBtn.disabled = true;
       stopBtn.style.display = 'inline-flex';
       stopBtn.disabled = _aborted;
+      if (resetWarnBtn) resetWarnBtn.style.display = 'none';
       statusSpan.textContent = '';
     } else {
       mainBtn.textContent = displayCount !== null ? ('Unfollow all (' + displayCount + ')') : 'Unfollow all';
       mainBtn.disabled = displayCount <= 0 && visibleCount === 0;
       stopBtn.style.display = 'none';
       stopBtn.disabled = false;
+      if (resetWarnBtn) SBT_Utils.refreshResetWarningButton(resetWarnBtn, SKIP_CONFIRM_KEY);
       statusSpan.textContent = _statusNote;
     }
   }
@@ -378,7 +351,7 @@
 
     const skippedAppIds = new Set();
     let consecutiveFailures = 0;
-    let emptyWaitRetried = false;
+    let emptyWaitCount = 0;
 
     try {
       while (!_aborted) {
@@ -386,15 +359,15 @@
 
         if (candidates.length === 0) {
           const countLeft = getFollowedCount();
-          if (countLeft && countLeft > 0 && skippedAppIds.size === 0 && !emptyWaitRetried) {
-            emptyWaitRetried = true;
+          if (countLeft && countLeft > 0 && skippedAppIds.size === 0 && emptyWaitCount < MAX_EMPTY_WAITS) {
+            emptyWaitCount++;
             await SBT_Utils.delay(350);
             continue;
           }
           break;
         }
 
-        emptyWaitRetried = false;
+        emptyWaitCount = 0;
         const target = candidates[0];
         const prevCount = getFollowedCount();
 

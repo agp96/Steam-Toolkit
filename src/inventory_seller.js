@@ -18,6 +18,7 @@ const SBT_PriceFetcher = (() => {
   const ORDERBOOK_DELAY_MS = 1200;
   const FALLBACK_DELAY_MS = 4000;
   const CACHE_TTL_OK_MS = 10 * 60 * 1000;
+  const CACHE_TTL_PARTIAL_MS = 60 * 1000;
 
   function makeItemKey(appid, marketHashName, currency = 3, country = 'ES') {
     return [appid, currency, country, marketHashName].join('_');
@@ -82,8 +83,12 @@ const SBT_PriceFetcher = (() => {
 
     const normalized = normalizeResult(rawResult, task.currency);
     if (normalized.status === 'ok') {
+      normalized.fetchedAt = Date.now();
       _cache.set(task.key, normalized);
-      SBT_Utils.saveMarketSessionCache(sessionKey, normalized, CACHE_TTL_OK_MS);
+      const ttlMs = (normalized.source === 'orderbook' || normalized.source === 'listing_page')
+        ? CACHE_TTL_OK_MS
+        : CACHE_TTL_PARTIAL_MS;
+      SBT_Utils.saveMarketSessionCache(sessionKey, normalized, ttlMs);
     }
     return { result: normalized, fromCache: false };
   }
@@ -152,6 +157,8 @@ const SBT_PriceFetcher = (() => {
       _isProcessing = false;
       if (_queue.length > 0) {
         processQueue();
+      } else if (typeof SBT_Utils.flushMarketSessionCache === 'function') {
+        SBT_Utils.flushMarketSessionCache();
       }
     }
   }
@@ -213,6 +220,8 @@ const SBT_InventorySeller = (() => {
   'use strict';
 
   const DEFAULT_SELL_DELAY = 1350;
+  const RATE_LIMIT_RETRY_DELAY_MS = 2500;
+  const MAX_CONSECUTIVE_FAILURES = 3;
   let _abortController = null;
   let _isSelling = false;
 
@@ -242,6 +251,10 @@ const SBT_InventorySeller = (() => {
         credentials: 'include'
       });
 
+      if (response.status === 429) {
+        return { success: false, rateLimited: true, status: 'Rate limited (429)' };
+      }
+
       if (!response.ok) {
         return { success: false, status: 'HTTP ' + response.status };
       }
@@ -260,14 +273,14 @@ const SBT_InventorySeller = (() => {
     }
   }
 
-  function appendCanceledResults(items, results, onProgress) {
+  function appendRemainingResults(items, results, onProgress, statusText = 'Canceled by user') {
     let added = 0;
     for (let j = results.length; j < items.length; j++) {
-      const canceledRes = { success: false, status: 'Canceled by user' };
-      results.push({ item: items[j], ...canceledRes });
+      const skippedRes = { success: false, status: statusText };
+      results.push({ item: items[j], ...skippedRes });
       added++;
       if (onProgress) {
-        onProgress(j + 1, items.length, items[j], canceledRes);
+        onProgress(j + 1, items.length, items[j], skippedRes);
       }
     }
     return added;
@@ -285,26 +298,39 @@ const SBT_InventorySeller = (() => {
     const results = [];
     let succeeded = 0;
     let failed = 0;
+    let consecutiveFailures = 0;
 
     try {
       for (let i = 0; i < items.length; i++) {
         if (signal.aborted) {
-          failed += appendCanceledResults(items, results, onProgress);
+          failed += appendRemainingResults(items, results, onProgress, 'Canceled by user');
           break;
         }
 
         const item = items[i];
-        const res = await sellSingleItem(item, sessionId);
+        let res = await sellSingleItem(item, sessionId);
+        if (res.rateLimited && !signal.aborted) {
+          await SBT_Utils.delay(RATE_LIMIT_RETRY_DELAY_MS, signal);
+          res = await sellSingleItem(item, sessionId);
+        }
+
         results.push({ item, ...res });
 
         if (res.success) {
           succeeded++;
+          consecutiveFailures = 0;
         } else {
           failed++;
+          consecutiveFailures++;
         }
 
         if (onProgress) {
           onProgress(i + 1, items.length, item, res);
+        }
+
+        if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+          failed += appendRemainingResults(items, results, onProgress, 'Stopped: ' + res.status);
+          break;
         }
 
         if (i < items.length - 1 && !signal.aborted) {
@@ -313,7 +339,7 @@ const SBT_InventorySeller = (() => {
       }
     } catch (err) {
       if (err.name === 'AbortError') {
-        failed += appendCanceledResults(items, results, onProgress);
+        failed += appendRemainingResults(items, results, onProgress, 'Canceled by user');
       } else {
         console.error('[SBT] Batch selling error:', err);
       }

@@ -399,22 +399,13 @@ const SBT_ASF = (() => {
     const stored = await browser.storage.local.get(['sbt_asf_config']);
     const cfg = stored.sbt_asf_config || { ipcUrl: 'http://127.0.0.1:1242', ipcPassword: '', botName: 'ASF' };
 
-    const overlay = el('div', 'sbt-modal-overlay sbt-visible sbt-asf-modal');
-    let detachEsc = () => {};
-    const close = () => {
-      detachEsc();
-      overlay.remove();
-    };
-    if (typeof SBT_Utils.attachModalEscape === 'function') {
-      detachEsc = SBT_Utils.attachModalEscape(overlay, close);
-    }
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) close();
+    const shell = SBT_Utils.createModalShell({
+      overlayClass: 'sbt-asf-modal',
+      title: '⚙️ Configure ArchiSteamFarm (Local)'
     });
+    if (!shell) return;
+    const { overlay, modal, close } = shell;
 
-    const modal = el('div', 'sbt-modal');
-
-    modal.appendChild(el('div', 'sbt-modal-title', '⚙️ Configure ArchiSteamFarm (Local)'));
     modal.appendChild(el('div', 'sbt-modal-text', 'Data is stored exclusively in your browser\'s local storage.'));
 
     const urlField = createModalField('ASF IPC URL:', '', 'http://127.0.0.1:1242', cfg.ipcUrl || '');
@@ -422,6 +413,7 @@ const SBT_ASF = (() => {
     const botField = createModalField('ASF Bot Name:', '', 'ASF', cfg.botName || 'ASF', '12px');
 
     const clearCacheBtn = el('button', 'sbt-btn sbt-btn-cancel', '🗑️ Clear STM Bot Cache');
+    clearCacheBtn.type = 'button';
     clearCacheBtn.style.marginBottom = '12px';
     clearCacheBtn.addEventListener('click', async () => {
       await browser.storage.local.remove('sbt_bot_cards_index');
@@ -434,9 +426,11 @@ const SBT_ASF = (() => {
 
     const actions = el('div', 'sbt-modal-actions');
     const cancelBtn = el('button', 'sbt-btn sbt-btn-cancel', 'Cancel');
+    cancelBtn.type = 'button';
     cancelBtn.addEventListener('click', close);
 
     const saveBtn = el('button', 'sbt-btn sbt-btn-craft', 'Save & Test');
+    saveBtn.type = 'button';
     saveBtn.addEventListener('click', async () => {
       saveBtn.disabled = true;
       cancelBtn.disabled = true;

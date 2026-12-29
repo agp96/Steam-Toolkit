@@ -115,18 +115,13 @@
   async function fetchSetMarketHashesFromSearch(appId, isFoil) {
     const exactMap = new Map();
     const normMap = new Map();
-    const params = [{
-      appid: 753,
-      filters: {
-        Game: ['app_' + String(appId)],
-        cardborder: [isFoil ? 'cardborder_1' : 'cardborder_0'],
-        item_class: ['item_class_2']
-      },
-      start: 0,
-      count: 100
-    }];
-
-    const res = await SBT_Utils.fetchMarketAction('/market/actions', 'Search', params, 'include');
+    const res = await SBT_Utils.searchAppMarketItems(
+      appId,
+      'item_class_2',
+      { cardborder: [isFoil ? 'cardborder_1' : 'cardborder_0'] },
+      100,
+      'include'
+    );
     const results = res.ok && res.data && res.data.results;
     if (!Array.isArray(results)) return { exactMap, normMap };
 
@@ -252,23 +247,8 @@
     );
   }
 
-  function listingCountScore(priceData) {
-    if (!priceData || priceData.status !== 'ok') return -1;
-    let score = 0;
-    if (typeof priceData.qtyAtLowest === 'number' && priceData.qtyAtLowest > 0) score++;
-    if (typeof priceData.totalListings === 'number' && priceData.totalListings > 0) score++;
-    return score;
-  }
-
   function chooseBetterPriceData(fresh, fallback) {
-    if (!fallback) return fresh;
-    if (fresh.status === 'ok') {
-      return listingCountScore(fresh) >= listingCountScore(fallback) ? fresh : fallback;
-    }
-    if (fresh.status === 'no_listings') {
-      return fresh;
-    }
-    return fallback;
+    return SBT_Utils.chooseBetterPriceData(fresh, fallback);
   }
 
   async function fetchSingleCardPrice(marketHashName, context) {
@@ -602,6 +582,9 @@
     }
 
     if (runId !== _activeRunId) return;
+    if (typeof SBT_Utils.flushMarketSessionCache === 'function') {
+      SBT_Utils.flushMarketSessionCache();
+    }
     updateSummaryUI(cards, false, cards.length, context, hitRateLimit);
   }
 

@@ -544,6 +544,10 @@
   font-weight: 500;
 }
 
+.sbt-text-error {
+  color: var(--sbt-error);
+}
+
 /* Selection Mode visual cues on Steam items */
 .sbt-selection-mode-active .itemHolder {
   cursor: pointer !important;
@@ -1682,6 +1686,16 @@ a.sbt-oc-score:hover {
   accent-color: #67c1f5;
   cursor: pointer;
   flex-shrink: 0;
+}
+
+.sbt-reset-warn-btn {
+  padding: 2px 7px;
+  font-size: 11px;
+  color: var(--sbt-text-muted);
+}
+
+.sbt-reset-warn-btn:hover:not(:disabled) {
+  color: var(--sbt-text-bright);
 }
 
 .sbt-mkt-badge {

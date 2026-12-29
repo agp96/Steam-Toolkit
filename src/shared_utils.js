@@ -106,6 +106,68 @@ const SBT_Utils = (() => {
     return () => document.removeEventListener('keydown', onKeyDown, true);
   }
 
+  function createModalShell(opts = {}) {
+    if (typeof document === 'undefined') return null;
+    let modalOverlay = null;
+    let detachModalEscape = null;
+
+    const close = () => {
+      if (detachModalEscape) {
+        detachModalEscape();
+        detachModalEscape = null;
+      }
+      if (modalOverlay) {
+        modalOverlay.remove();
+        modalOverlay = null;
+      }
+      if (typeof opts.onClose === 'function') {
+        opts.onClose();
+      }
+    };
+
+    const overlayCls = 'sbt-modal-overlay sbt-visible' + (opts.overlayClass ? (' ' + opts.overlayClass) : '');
+    const overlay = el('div', overlayCls);
+    modalOverlay = overlay;
+
+    if (opts.closeOnBackdrop !== false) {
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) close();
+      });
+    }
+
+    detachModalEscape = attachModalEscape(overlay, () => {
+      if (typeof opts.onEscape === 'function') {
+        opts.onEscape(close);
+      } else {
+        close();
+      }
+    });
+
+    const modalCls = 'sbt-modal' + (opts.modalClass ? (' ' + opts.modalClass) : '');
+    const modal = el('div', modalCls);
+    overlay.appendChild(modal);
+
+    if (opts.withHeader) {
+      const header = el('div', 'sbt-modal-header');
+      header.appendChild(el('div', 'sbt-modal-title', opts.title || ''));
+      const closeBtn = el('button', 'sbt-modal-close', opts.closeLabel || '\u00D7');
+      closeBtn.type = 'button';
+      closeBtn.addEventListener('click', () => {
+        if (typeof opts.onDismiss === 'function') {
+          opts.onDismiss(close);
+        } else {
+          close();
+        }
+      });
+      header.appendChild(closeBtn);
+      modal.appendChild(header);
+    } else if (opts.title) {
+      modal.appendChild(el('div', 'sbt-modal-title', opts.title));
+    }
+
+    return { overlay, modal, close };
+  }
+
   function delay(ms, signal) {
     return new Promise((resolve, reject) => {
       if (signal && signal.aborted) {
@@ -310,6 +372,87 @@ const SBT_Utils = (() => {
       steamId,
       expectedCurrency
     };
+  }
+
+  function getOwnProfileIdsFromDom() {
+    if (typeof document === 'undefined') {
+      return {
+        loggedIn: false,
+        explicitLoggedOut: false,
+        ownSteamId: null,
+        ownVanity: null,
+        hasSettingsLink: false,
+        visitedProfileSteamId: null,
+        ownAvatarHref: ''
+      };
+    }
+    const appConfigEl = document.getElementById('application_config');
+    const userInfoData = parseJsonAttribute(appConfigEl, 'data-userinfo');
+    const explicitLoggedOut = Boolean(
+      appConfigEl && userInfoData && !Array.isArray(userInfoData) && userInfoData.logged_in === false
+    );
+    const cfg = parseApplicationConfig();
+    const scriptSteamMatch = getScriptTextMatch(/\bg_steamID\s*=\s*(['"]?)(\d+)\1/);
+    const scriptSteamId = scriptSteamMatch && scriptSteamMatch[2] && scriptSteamMatch[2] !== '0'
+      ? scriptSteamMatch[2]
+      : null;
+
+    const avatarLink = document.querySelector(
+      '#global_actions a.user_avatar[href], #account_dropdown a[href*="/id/"], #account_dropdown a[href*="/profiles/"], .responsive_menu_user_area a[href*="/id/"], .responsive_menu_user_area a[href*="/profiles/"]'
+    );
+    const ownAvatarHref = avatarLink ? (avatarLink.getAttribute('href') || avatarLink.href || '') : '';
+    const avatarVanityMatch = ownAvatarHref.match(/\/id\/([^/?#]+)/i);
+    const avatarProfileMatch = ownAvatarHref.match(/\/profiles\/(\d+)/i);
+
+    const settingsLink = document.querySelector('a[href*="/edit/settings"]');
+    const settingsHref = settingsLink ? (settingsLink.getAttribute('href') || settingsLink.href || '') : '';
+    const settingsVanityMatch = settingsHref.match(/\/id\/([^/?#]+)/i);
+    const settingsProfileMatch = settingsHref.match(/\/profiles\/(\d+)/i);
+
+    const profileSteamMatch = getScriptTextMatch(/g_rgProfileData\s*=\s*\{[^}]*"steamid"\s*:\s*"(\d+)"/);
+    const visitedProfileSteamId = profileSteamMatch && profileSteamMatch[1] ? profileSteamMatch[1] : null;
+
+    return {
+      loggedIn: cfg.loggedIn,
+      explicitLoggedOut,
+      ownSteamId: cfg.steamId || scriptSteamId || (avatarProfileMatch && avatarProfileMatch[1]) || (settingsProfileMatch && settingsProfileMatch[1]) || null,
+      ownVanity: (avatarVanityMatch && avatarVanityMatch[1]) || (settingsVanityMatch && settingsVanityMatch[1]) || null,
+      hasSettingsLink: Boolean(settingsLink),
+      visitedProfileSteamId,
+      ownAvatarHref
+    };
+  }
+
+  function isOwnSteamPage(sectionRegex, opts = {}) {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+    const path = window.location.pathname || '';
+    if (sectionRegex && !sectionRegex.test(path)) return false;
+
+    const info = getOwnProfileIdsFromDom();
+    if (info.explicitLoggedOut) return false;
+    if (/^\/my\//i.test(path)) return true;
+
+    const profileMatch = path.match(/\/profiles\/(\d+)/i);
+    if (profileMatch) {
+      if (info.ownSteamId) return profileMatch[1] === String(info.ownSteamId);
+      if (opts.fallbackMatch !== undefined) return Boolean(opts.fallbackMatch);
+      return Boolean(opts.defaultWhenUnknown);
+    }
+
+    const vanityMatch = path.match(/\/id\/([^/?#]+)/i);
+    if (vanityMatch) {
+      if (info.ownVanity) {
+        return info.ownVanity.toLowerCase() === vanityMatch[1].toLowerCase();
+      }
+      if (info.visitedProfileSteamId && info.ownSteamId) {
+        return String(info.visitedProfileSteamId) === String(info.ownSteamId);
+      }
+      if (opts.fallbackMatch !== undefined) return Boolean(opts.fallbackMatch);
+      return Boolean(opts.defaultWhenUnknown);
+    }
+
+    if (opts.fallbackMatch !== undefined) return Boolean(opts.fallbackMatch);
+    return info.hasSettingsLink || Boolean(opts.defaultWhenUnknown);
   }
 
   function toFiniteNumber(value) {
@@ -672,6 +815,9 @@ const SBT_Utils = (() => {
     }
   }
 
+  const _pendingSessionWrites = new Map();
+  let _sessionFlushTimer = null;
+
   function makeMarketSessionCacheKey(country, currency, appId, marketHashName) {
     return String(country || 'ES').toUpperCase()
       + '_' + String(Number(currency) || 3)
@@ -695,17 +841,94 @@ const SBT_Utils = (() => {
     }
   }
 
+  function flushMarketSessionCache() {
+    if (_sessionFlushTimer !== null) {
+      clearTimeout(_sessionFlushTimer);
+      _sessionFlushTimer = null;
+    }
+    if (_pendingSessionWrites.size === 0) return Promise.resolve();
+    if (typeof browser === 'undefined' || !browser.runtime || !browser.runtime.sendMessage) {
+      _pendingSessionWrites.clear();
+      return Promise.resolve();
+    }
+
+    const entries = Array.from(_pendingSessionWrites.values());
+    _pendingSessionWrites.clear();
+
+    if (entries.length === 1) {
+      const single = entries[0];
+      return browser.runtime.sendMessage({
+        action: 'SBT_SET_GAMECARD_PRICE_CACHE',
+        key: single.key,
+        data: single.data,
+        ttlMs: single.ttlMs
+      }).catch(() => {});
+    }
+
+    return browser.runtime.sendMessage({
+      action: 'SBT_SET_GAMECARD_PRICES_CACHE_BATCH',
+      entries
+    }).catch(() => {});
+  }
+
   function saveMarketSessionCache(key, data, ttlMs) {
     if (!key || !data || typeof ttlMs !== 'number' || ttlMs <= 0) return;
     if (typeof browser === 'undefined' || !browser.runtime || !browser.runtime.sendMessage) {
       return;
     }
-    browser.runtime.sendMessage({
-      action: 'SBT_SET_GAMECARD_PRICE_CACHE',
-      key,
-      data,
-      ttlMs
-    }).catch(() => {});
+    _pendingSessionWrites.set(key, { key, data, ttlMs });
+    if (_sessionFlushTimer !== null) clearTimeout(_sessionFlushTimer);
+    _sessionFlushTimer = setTimeout(() => {
+      _sessionFlushTimer = null;
+      flushMarketSessionCache();
+    }, 80);
+  }
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', () => { flushMarketSessionCache(); });
+  }
+
+  function scoreMarketPriceCompleteness(data) {
+    if (!data || (data.status !== 'ok' && data.status !== 'no_listings')) return -1;
+    let score = 0;
+    if (data.status === 'ok' && (data.lowestSellCents > 0 || data.lowestPriceCents > 0)) score += 1;
+    if (typeof data.qtyAtLowest === 'number' && data.qtyAtLowest > 0) score += 1;
+    if (typeof data.totalListings === 'number' && data.totalListings > 0) score += 1;
+    if (data.highestBuyCents > 0) score += 1;
+    if (typeof data.qtyAtHighestBuy === 'number' && data.qtyAtHighestBuy > 0) score += 1;
+    if (typeof data.totalBuyOrders === 'number' && data.totalBuyOrders >= 0) score += 1;
+    return score;
+  }
+
+  function chooseBetterPriceData(fresh, fallback, opts = {}) {
+    if (!fallback) return fresh;
+    if (!fresh) return fallback;
+    if (fresh.status === 'ok' || fresh.status === 'no_listings') {
+      const freshScore = scoreMarketPriceCompleteness(fresh);
+      const fallbackScore = scoreMarketPriceCompleteness(fallback);
+      const fallbackFresh = typeof opts.isFallbackFresh === 'function'
+        ? opts.isFallbackFresh(fallback)
+        : true;
+      if (freshScore > fallbackScore) return fresh;
+      if (freshScore < fallbackScore && fallbackFresh) return fallback;
+      return fresh;
+    }
+    return fallback;
+  }
+
+  async function searchAppMarketItems(appId, itemClass, extraFilters = {}, count = 100, credentials = 'include') {
+    const filters = {
+      Game: ['app_' + String(appId)],
+      item_class: [itemClass],
+      ...extraFilters
+    };
+    const params = [{
+      appid: 753,
+      filters,
+      start: 0,
+      count
+    }];
+    return fetchMarketAction('/market/actions', 'Search', params, credentials);
   }
 
   function mergeListingCounts(baseResult, listingResult) {
@@ -1133,37 +1356,17 @@ const SBT_Utils = (() => {
    */
   function showTrackedConfirmModal(opts) {
     if (typeof document === 'undefined' || !opts) return () => {};
-    let modalOverlay = null;
-    let detachModalEscape = null;
+    const prevModal = document.querySelector('.sbt-tracked-confirm-modal');
+    if (prevModal) prevModal.remove();
 
-    const close = () => {
-      if (detachModalEscape) {
-        detachModalEscape();
-        detachModalEscape = null;
-      }
-      if (modalOverlay) {
-        modalOverlay.remove();
-        modalOverlay = null;
-      }
-    };
-
-    const overlay = el('div', 'sbt-modal-overlay sbt-visible');
-    modalOverlay = overlay;
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) close();
+    let shell = null;
+    shell = createModalShell({
+      overlayClass: 'sbt-tracked-confirm-modal',
+      modalClass: 'sbt-games-modal',
+      withHeader: true,
+      title: opts.title || 'Confirm'
     });
-    detachModalEscape = attachModalEscape(overlay, close);
-
-    const modal = el('div', 'sbt-modal sbt-games-modal');
-    overlay.appendChild(modal);
-
-    const header = el('div', 'sbt-modal-header');
-    header.appendChild(el('div', 'sbt-modal-title', opts.title || 'Confirm'));
-    const closeBtn = el('button', 'sbt-modal-close', '\u00D7');
-    closeBtn.type = 'button';
-    closeBtn.addEventListener('click', close);
-    header.appendChild(closeBtn);
-    modal.appendChild(header);
+    if (!shell) return () => {};
 
     const body = el('div', 'sbt-games-modal-body');
     if (opts.summaryText) {
@@ -1196,20 +1399,20 @@ const SBT_Utils = (() => {
       skipLabel.appendChild(el('span', 'sbt-confirm-skip-text', opts.skipLabel || "Don't show this warning again"));
       body.appendChild(skipLabel);
     }
-    modal.appendChild(body);
+    shell.modal.appendChild(body);
 
     const footer = el('div', 'sbt-modal-footer');
     const actions = el('div', 'sbt-modal-actions');
 
     const cancelBtn = el('button', 'sbt-btn sbt-btn-secondary', 'Cancel');
     cancelBtn.type = 'button';
-    cancelBtn.addEventListener('click', close);
+    cancelBtn.addEventListener('click', shell.close);
 
     const confirmBtn = el('button', 'sbt-btn sbt-btn-danger', opts.confirmLabel || 'Confirm');
     confirmBtn.type = 'button';
     confirmBtn.addEventListener('click', async () => {
       const shouldSaveSkip = Boolean(opts.skipStorageKey && skipCheckbox && skipCheckbox.checked);
-      close();
+      shell.close();
       if (shouldSaveSkip) {
         await setSkipConfirm(opts.skipStorageKey, true);
       }
@@ -1219,10 +1422,190 @@ const SBT_Utils = (() => {
     actions.appendChild(cancelBtn);
     actions.appendChild(confirmBtn);
     footer.appendChild(actions);
-    modal.appendChild(footer);
+    shell.modal.appendChild(footer);
 
-    document.body.appendChild(overlay);
-    return close;
+    document.body.appendChild(shell.overlay);
+    return shell.close;
+  }
+
+  function createResetWarningButton(skipStorageKey, onReset) {
+    const btn = el('button', 'sbt-btn sbt-btn-secondary sbt-btn-sm sbt-reset-warn-btn', 'Reset warning');
+    btn.type = 'button';
+    btn.title = 'Re-enable the confirmation warning dialog';
+    btn.style.display = 'none';
+    btn.addEventListener('click', async () => {
+      await setSkipConfirm(skipStorageKey, false);
+      btn.style.display = 'none';
+      if (typeof onReset === 'function') onReset();
+    });
+    return btn;
+  }
+
+  async function refreshResetWarningButton(btn, skipStorageKey) {
+    if (!btn || !skipStorageKey) return false;
+    const skipped = await shouldSkipConfirm(skipStorageKey);
+    btn.style.display = skipped ? 'inline-flex' : 'none';
+    return skipped;
+  }
+
+  function createRenderScheduler(renderFn, shouldSkipFn, debounceMs = 150) {
+    let isRendering = false;
+    let pendingRender = false;
+    let debounceTimer = null;
+
+    async function run() {
+      if (isRendering) {
+        pendingRender = true;
+        return;
+      }
+      isRendering = true;
+      try {
+        do {
+          pendingRender = false;
+          await renderFn();
+        } while (pendingRender);
+      } finally {
+        isRendering = false;
+      }
+    }
+
+    function schedule() {
+      if (typeof shouldSkipFn === 'function' && shouldSkipFn()) return;
+      if (debounceTimer !== null) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        if (typeof shouldSkipFn === 'function' && shouldSkipFn()) return;
+        run();
+      }, debounceMs);
+    }
+
+    return { run, schedule };
+  }
+
+  function renderTrackedPinButton(actionsEl, opts) {
+    if (!actionsEl || !opts) return null;
+    const btnClass = opts.btnClass || 'sbt-group-pin-btn';
+    let pinBtn = actionsEl.querySelector('.' + btnClass);
+
+    if (opts.hidden) {
+      if (pinBtn) pinBtn.remove();
+      return null;
+    }
+
+    if (!pinBtn) {
+      const classes = ['sbt-btn', 'sbt-btn-sm', 'sbt-group-pin-btn'];
+      if (btnClass !== 'sbt-group-pin-btn') classes.push(btnClass);
+      pinBtn = el('button', classes.join(' '));
+      pinBtn.type = 'button';
+      pinBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof opts.onToggle === 'function') opts.onToggle();
+      });
+      if (opts.insertBeforeEl && opts.insertBeforeEl.parentNode === actionsEl) {
+        actionsEl.insertBefore(pinBtn, opts.insertBeforeEl);
+      } else if (opts.prepend) {
+        actionsEl.insertBefore(pinBtn, actionsEl.firstChild);
+      } else {
+        actionsEl.appendChild(pinBtn);
+      }
+    }
+
+    const isPinned = Boolean(opts.isPinned);
+    pinBtn.textContent = isPinned ? 'Pinned' : 'Pin';
+    pinBtn.setAttribute('aria-pressed', isPinned ? 'true' : 'false');
+    pinBtn.title = isPinned ? opts.pinnedTitle : opts.unpinnedTitle;
+    pinBtn.classList.toggle('sbt-group-pin-active', isPinned);
+    pinBtn.disabled = Boolean(opts.disabled);
+    return pinBtn;
+  }
+
+  async function postFormWithRateLimitRetry(url, bodyString, parseOkResponseFn, opts = {}) {
+    const rateLimitDelayMs = opts.rateLimitDelayMs || 2500;
+    const isAbortedFn = opts.isAbortedFn || (() => false);
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let res;
+      try {
+        res = await fetch(url, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: bodyString
+        });
+      } catch (err) {
+        return { ok: false, reason: 'Network error' };
+      }
+
+      if (res.status === 429) {
+        if (attempt === 0 && !isAbortedFn()) {
+          await delay(rateLimitDelayMs);
+          continue;
+        }
+        return { ok: false, reason: 'Rate limited (429)' };
+      }
+
+      if (!res.ok) {
+        return { ok: false, reason: 'HTTP ' + res.status };
+      }
+
+      let text = '';
+      try {
+        text = await res.text();
+      } catch (e) {
+        return { ok: true };
+      }
+      return typeof parseOkResponseFn === 'function' ? parseOkResponseFn(text) : { ok: true };
+    }
+
+    return { ok: false, reason: 'Rate limited' };
+  }
+
+  async function runTrackedBatchLoop(targets, processItemFn, opts = {}) {
+    const stepDelayMs = opts.stepDelayMs || 450;
+    const maxConsecutiveFailures = opts.maxConsecutiveFailures || 3;
+    const isAbortedFn = opts.isAbortedFn || (() => false);
+    const shouldSkipItemFn = opts.shouldSkipItemFn || (() => false);
+    const onItemOutcome = opts.onItemOutcome || (() => {});
+    const onStepTick = opts.onStepTick || (() => {});
+
+    let succeeded = 0;
+    let failed = 0;
+    let consecutiveFailures = 0;
+    let lastError = '';
+
+    for (let i = 0; i < targets.length; i++) {
+      if (isAbortedFn()) break;
+      const target = targets[i];
+      if (!target || shouldSkipItemFn(target)) continue;
+
+      const res = await processItemFn(target);
+      if (res && res.ok) {
+        succeeded++;
+        consecutiveFailures = 0;
+      } else {
+        failed++;
+        consecutiveFailures++;
+        lastError = (res && res.reason) || 'Failed';
+        if (consecutiveFailures >= maxConsecutiveFailures) {
+          onItemOutcome(target, res);
+          onStepTick();
+          break;
+        }
+      }
+
+      onItemOutcome(target, res);
+      onStepTick();
+
+      if (!isAbortedFn() && i < targets.length - 1) {
+        await delay(stepDelayMs);
+      }
+    }
+
+    return { succeeded, failed, lastError };
   }
 
   return {
@@ -1236,6 +1619,7 @@ const SBT_Utils = (() => {
     VALID_TRACKED_SORT_MODES,
     el,
     attachModalEscape,
+    createModalShell,
     delay,
     getScriptTextMatch,
     parseSteamSessionId,
@@ -1247,6 +1631,12 @@ const SBT_Utils = (() => {
     shouldSkipConfirm,
     setSkipConfirm,
     showTrackedConfirmModal,
+    createResetWarningButton,
+    refreshResetWarningButton,
+    createRenderScheduler,
+    renderTrackedPinButton,
+    postFormWithRateLimitRetry,
+    runTrackedBatchLoop,
     getCurrencySymbol,
     inferCurrencyFromText,
     inferCurrencyFromCountry,
@@ -1256,6 +1646,8 @@ const SBT_Utils = (() => {
     buildMarketListingUrl,
     parseJsonAttribute,
     parseApplicationConfig,
+    getOwnProfileIdsFromDom,
+    isOwnSteamPage,
     extractTopCompactQty,
     parseOrderbookBook,
     fetchMarketAction,
@@ -1266,7 +1658,11 @@ const SBT_Utils = (() => {
     fetchListingPriceFallback,
     makeMarketSessionCacheKey,
     getMarketSessionCache,
+    flushMarketSessionCache,
     saveMarketSessionCache,
+    scoreMarketPriceCompleteness,
+    chooseBetterPriceData,
+    searchAppMarketItems,
     fetchUnifiedMarketPrice
   };
 })();

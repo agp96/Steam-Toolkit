@@ -55,7 +55,7 @@
     return PLATFORM_TAG_MAP[key] || { label: raw, cls: 'sbt-plat-default' };
   }
 
-  function formatShortDate(isoStr) {
+  function formatMonthYearDate(isoStr) {
     if (!isoStr || typeof isoStr !== 'string') return '';
     const ms = Date.parse(isoStr);
     if (!Number.isFinite(ms)) return '';
@@ -80,20 +80,13 @@
   function openDriveLinkModal(currentUrl, onSynced) {
     if (document.querySelector('.sbt-drive-modal')) return;
 
-    const overlay = el('div', 'sbt-modal-overlay sbt-visible sbt-drive-modal');
-    const modal = el('div', 'sbt-modal');
-    let detachEsc = () => {};
-    const close = () => {
-      detachEsc();
-      overlay.remove();
-    };
-
-    detachEsc = SBT_Utils.attachModalEscape(overlay, close);
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) close();
+    const shell = SBT_Utils.createModalShell({
+      overlayClass: 'sbt-drive-modal',
+      title: '🔗 Link Cloud .ODS Library'
     });
+    if (!shell) return;
+    const { overlay, modal, close } = shell;
 
-    modal.appendChild(el('div', 'sbt-modal-title', '🔗 Link Cloud .ODS Library'));
     modal.appendChild(el('div', 'sbt-modal-text', 'Paste a shared Google Drive, Google Sheets, or OneDrive link to your .ods file (must allow Anyone with the link).'));
 
     const input = el('input', 'sbt-calc-input');
@@ -105,7 +98,7 @@
     input.value = currentUrl || '';
     modal.appendChild(input);
 
-    const errorEl = el('div', 'sbt-modal-text sbt-gc-price-error');
+    const errorEl = el('div', 'sbt-modal-text sbt-text-error');
     errorEl.style.display = 'none';
     errorEl.style.marginBottom = '8px';
     modal.appendChild(errorEl);
@@ -192,11 +185,11 @@
     }
 
     const controlsRow = el('div', 'sbt-store-ods-controls');
-    const hasUrl = Boolean(ods && ods.hasUrl);
+    const isDriveActive = Boolean(ods && ods.hasUrl && ods.source !== 'local');
 
-    const linkDriveBtn = el('button', 'sbt-ods-action-btn', hasUrl ? '🔄 Sync' : '🔗 Drive');
+    const linkDriveBtn = el('button', 'sbt-ods-action-btn', isDriveActive ? '🔄 Sync' : '🔗 Drive');
     linkDriveBtn.type = 'button';
-    linkDriveBtn.title = hasUrl ? 'Sync shared Drive .ods file' : 'Link shared Drive .ods file';
+    linkDriveBtn.title = isDriveActive ? 'Sync shared Drive .ods file' : 'Link shared Drive .ods file';
     linkDriveBtn.addEventListener('click', async () => {
       const stored = await browser.storage.local.get(['sbt_drive_url']);
       const savedUrl = stored.sbt_drive_url || '';
@@ -346,7 +339,7 @@
       const lowTips = [`Low Price Ever: ${low.price}`];
       if (low.cut > 0) lowTips.push(`-${low.cut}%`);
       if (low.shop) lowTips.push(low.shop);
-      const lowDt = formatShortDate(low.timestamp);
+      const lowDt = formatMonthYearDate(low.timestamp);
       if (lowDt) lowTips.push(lowDt);
       const lowUrl = bestPrices.historyUrl || bestPrices.infoUrl;
       bestLowRow.title = lowTips.join(' · ');
@@ -434,7 +427,7 @@
       if (bundles.latestPast) {
         const lastBits = [bundles.latestPast.title];
         if (bundles.latestPast.store) lastBits.push(bundles.latestPast.store);
-        const dt = formatShortDate(bundles.latestPast.expiry);
+        const dt = formatMonthYearDate(bundles.latestPast.expiry);
         if (dt) lastBits.push(dt);
         tipParts.push('Last: ' + lastBits.join(' · '));
       }

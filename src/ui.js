@@ -11,8 +11,7 @@ const SBT_UI = (() => {
 
   const el = SBT_Utils.el;
   let _panelEl = null;
-  let _modalOverlay = null;
-  let _detachModalEscape = null;
+  let _closeCurrentModal = null;
   let _currentData = null;
   let _currentCallbacks = null;
 
@@ -54,6 +53,7 @@ const SBT_UI = (() => {
 
   function attachStatDropdown(statEl, toggleClass, dropdownClass, items) {
     const toggle = el('button', 'sbt-inline-toggle ' + toggleClass, '\u25BE');
+    toggle.type = 'button';
     statEl.appendChild(toggle);
     const dropdown = buildInlineDropdown(items);
     dropdown.classList.add(dropdownClass);
@@ -261,8 +261,11 @@ const SBT_UI = (() => {
       let ascending = true;
 
       const btnName = el('button', 'sbt-sort-btn sbt-sort-active', 'Name \u2191');
+      btnName.type = 'button';
       const btnLevel = el('button', 'sbt-sort-btn', 'Level');
+      btnLevel.type = 'button';
       const btnCards = isBadgeReady ? null : el('button', 'sbt-sort-btn', 'Cards');
+      if (btnCards) btnCards.type = 'button';
       const allBtns = [btnName, btnLevel];
       if (btnCards) allBtns.push(btnCards);
 
@@ -425,6 +428,7 @@ const SBT_UI = (() => {
 
     const btn = el('button', 'sbt-btn sbt-btn-craft', '\u2692\uFE0F Craft All (' + data.readyToCraft + ')');
     btn.id = 'sbt-craft-all-btn';
+    btn.type = 'button';
     btn.disabled = data.readyToCraft === 0;
     btn.addEventListener('click', () => {
       showConfirmModal(
@@ -448,6 +452,7 @@ const SBT_UI = (() => {
     progress.appendChild(status);
     const stopBtn = el('button', 'sbt-btn sbt-btn-stop', '\u2715');
     stopBtn.id = 'sbt-craft-abort-btn';
+    stopBtn.type = 'button';
     stopBtn.title = 'Stop crafting';
     stopBtn.addEventListener('click', () => SBT_Crafter.abortCrafting());
     progress.appendChild(stopBtn);
@@ -518,44 +523,31 @@ const SBT_UI = (() => {
   function showConfirmModal(title, message, onConfirm) {
     closeModal();
 
-    _modalOverlay = el('div', 'sbt-modal-overlay');
-    if (typeof SBT_Utils.attachModalEscape === 'function') {
-      _detachModalEscape = SBT_Utils.attachModalEscape(_modalOverlay, closeModal);
-    }
-    const modal = el('div', 'sbt-modal');
-    modal.appendChild(el('div', 'sbt-modal-title', title));
-    modal.appendChild(el('div', 'sbt-modal-text', message));
+    const shell = SBT_Utils.createModalShell({ title });
+    if (!shell) return;
+    _closeCurrentModal = shell.close;
+
+    shell.modal.appendChild(el('div', 'sbt-modal-text', message));
 
     const actions = el('div', 'sbt-modal-actions');
     const cancelBtn = el('button', 'sbt-btn sbt-btn-cancel', 'Cancel');
-    cancelBtn.addEventListener('click', () => closeModal());
+    cancelBtn.type = 'button';
+    cancelBtn.addEventListener('click', closeModal);
     const confirmBtn = el('button', 'sbt-btn sbt-btn-craft', 'Confirm');
+    confirmBtn.type = 'button';
     confirmBtn.addEventListener('click', () => { closeModal(); onConfirm(); });
     actions.appendChild(cancelBtn);
     actions.appendChild(confirmBtn);
-    modal.appendChild(actions);
-    _modalOverlay.appendChild(modal);
+    shell.modal.appendChild(actions);
 
-    _modalOverlay.addEventListener('click', (e) => {
-      if (e.target === _modalOverlay) closeModal();
-    });
-
-    document.body.appendChild(_modalOverlay);
-    requestAnimationFrame(() => {
-      if (_modalOverlay) _modalOverlay.classList.add('sbt-visible');
-    });
+    document.body.appendChild(shell.overlay);
   }
 
   function closeModal() {
-    if (_detachModalEscape) {
-      _detachModalEscape();
-      _detachModalEscape = null;
-    }
-    if (_modalOverlay) {
-      const overlayToRemove = _modalOverlay;
-      _modalOverlay = null;
-      overlayToRemove.classList.remove('sbt-visible');
-      setTimeout(() => overlayToRemove.remove(), 200);
+    if (_closeCurrentModal) {
+      const closeFn = _closeCurrentModal;
+      _closeCurrentModal = null;
+      closeFn();
     }
   }
 

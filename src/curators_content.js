@@ -39,9 +39,6 @@
   let _targetTotal = 0;
   let _statusNote = '';
   let _applyingDom = false;
-  let _isRendering = false;
-  let _pendingRender = false;
-  let _debounceTimer = null;
 
   function isFollowedCuratorsPage() {
     const path = window.location.pathname || '';
@@ -232,10 +229,13 @@
     const inSlot = curators.filter((c) => c.card.parentElement && slotSet.has(c.card.parentElement));
     if (inSlot.length <= 1) return;
 
+    const validCardSet = new Set(inSlot.map((c) => c.card));
     const currentOrder = [];
     const slotCaps = [];
     for (const slot of slots) {
-      const direct = Array.from(slot.children).filter((ch) => ch.classList && ch.classList.contains('curator_page'));
+      const direct = Array.from(slot.children).filter(
+        (ch) => ch.classList && ch.classList.contains('curator_page') && validCardSet.has(ch)
+      );
       slotCaps.push(direct.length);
       for (const node of direct) currentOrder.push(node);
     }
@@ -275,6 +275,12 @@
     curator.card.classList.toggle('sbt-curator-row-pinned', isPinned);
 
     let meta = info.querySelector('.sbt-curator-meta');
+    const seenDate = isNew ? SBT_Utils.formatShortDate(entry.firstSeenAt) : '';
+    if (!seenDate) {
+      if (meta) meta.remove();
+      return;
+    }
+
     if (!meta) {
       meta = el('div', 'sbt-group-meta sbt-curator-meta');
       const actions = info.querySelector('.actions');
@@ -286,16 +292,9 @@
     }
     meta.textContent = '';
 
-    if (isNew) {
-      const seenDate = SBT_Utils.formatShortDate(entry.firstSeenAt);
-      if (seenDate) {
-        const dateBadge = el('span', 'sbt-group-tag sbt-group-tag-new', seenDate);
-        dateBadge.title = 'First seen on ' + seenDate;
-        meta.appendChild(dateBadge);
-      }
-    }
-
-    meta.appendChild(el('span', 'sbt-group-tag sbt-group-tag-id', '#' + curator.numericId));
+    const dateBadge = el('span', 'sbt-group-tag sbt-group-tag-new', seenDate);
+    dateBadge.title = 'First seen on ' + seenDate;
+    meta.appendChild(dateBadge);
   }
 
   function renderCardPinButton(curator, state) {
@@ -303,15 +302,16 @@
     if (!actions) return;
 
     const isPinned = isCuratorProtected(curator, state);
-    let pinBtn = actions.querySelector('.sbt-curator-pin-btn');
-    if (!pinBtn) {
-      pinBtn = el('button', 'sbt-btn sbt-btn-sm sbt-group-pin-btn sbt-curator-pin-btn');
-      pinBtn.type = 'button';
-      pinBtn.addEventListener('click', async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
+    const followersDiv = actions.querySelector('.followers');
+    SBT_Utils.renderTrackedPinButton(actions, {
+      btnClass: 'sbt-curator-pin-btn',
+      insertBeforeEl: followersDiv,
+      isPinned,
+      pinnedTitle: 'Pinned (protected from "Unfollow unpinned") — click to unpin',
+      unpinnedTitle: 'Pin this curator so "Unfollow unpinned" skips it',
+      disabled: _isRunning,
+      onToggle: async () => {
         if (_isRunning || !_state) return;
-
         if (_state.pinnedSet.has(curator.numericId)) {
           _state.pinnedSet.delete(curator.numericId);
         } else {
@@ -319,23 +319,8 @@
         }
         await SBT_Utils.saveTrackedCollectionState(STORAGE_KEY, _state, STORAGE_MAP_KEY);
         renderAll();
-      });
-
-      const followersDiv = actions.querySelector('.followers');
-      if (followersDiv) {
-        actions.insertBefore(pinBtn, followersDiv);
-      } else {
-        actions.appendChild(pinBtn);
       }
-    }
-
-    pinBtn.textContent = isPinned ? 'Pinned' : 'Pin';
-    pinBtn.setAttribute('aria-pressed', isPinned ? 'true' : 'false');
-    pinBtn.title = isPinned
-      ? 'Pinned (protected from "Unfollow unpinned") — click to unpin'
-      : 'Pin this curator so "Unfollow unpinned" skips it';
-    pinBtn.classList.toggle('sbt-group-pin-active', isPinned);
-    pinBtn.disabled = _isRunning;
+    });
   }
 
   function hasActiveSearchFilter() {
@@ -439,6 +424,11 @@
         stopBtn.disabled = true;
       });
 
+      const resetWarnBtn = SBT_Utils.createResetWarningButton(SKIP_CONFIRM_KEY, () => {
+        _statusNote = 'Warning re-enabled';
+        renderAll();
+      });
+
       const unfollowBtn = el('button', 'sbt-btn sbt-btn-danger sbt-btn-sm sbt-curators-leave-btn');
       unfollowBtn.type = 'button';
       unfollowBtn.addEventListener('click', async () => {
@@ -495,11 +485,15 @@
           items: latestTargets.map((t) => t.name + ' (#' + t.clanId + ')'),
           confirmLabel: 'Unfollow ' + latestTargets.length + ' Curator(s)',
           skipStorageKey: SKIP_CONFIRM_KEY,
-          onConfirm: () => runUnfollowUnpinned(latestTargets)
+          onConfirm: () => {
+            SBT_Utils.refreshResetWarningButton(resetWarnBtn, SKIP_CONFIRM_KEY);
+            runUnfollowUnpinned(latestTargets);
+          }
         });
       });
 
       right.appendChild(statusSpan);
+      right.appendChild(resetWarnBtn);
       right.appendChild(loadBtn);
       right.appendChild(stopBtn);
       right.appendChild(unfollowBtn);
@@ -516,6 +510,7 @@
 
     const selectEl = bar.querySelector('#' + SORT_SELECT_ID);
     const statsEl = bar.querySelector('.sbt-curators-stats');
+    const resetWarnBtn = bar.querySelector('.sbt-reset-warn-btn');
     const loadBtn = bar.querySelector('.sbt-curators-load-btn');
     const stopBtn = bar.querySelector('.sbt-curators-stop-btn');
     const unfollowBtn = bar.querySelector('.sbt-curators-leave-btn');
@@ -555,6 +550,7 @@
       unfollowBtn.disabled = true;
       stopBtn.style.display = 'inline-flex';
       stopBtn.disabled = _aborted;
+      if (resetWarnBtn) resetWarnBtn.style.display = 'none';
       statusEl.textContent = '';
     } else if (_isRunning && _runningMode === 'unfollow') {
       loadBtn.style.display = 'none';
@@ -562,6 +558,7 @@
       unfollowBtn.disabled = true;
       stopBtn.style.display = 'inline-flex';
       stopBtn.disabled = _aborted;
+      if (resetWarnBtn) resetWarnBtn.style.display = 'none';
       statusEl.textContent = '';
     } else {
       loadBtn.textContent = hasMoreToLoad
@@ -573,6 +570,7 @@
       unfollowBtn.disabled = targets.length === 0;
       stopBtn.style.display = 'none';
       stopBtn.disabled = false;
+      if (resetWarnBtn) SBT_Utils.refreshResetWarningButton(resetWarnBtn, SKIP_CONFIRM_KEY);
       statusEl.textContent = _statusNote;
     }
   }
@@ -587,6 +585,7 @@
 
     let prevCount = collectCurators().curators.length;
     let idleTicks = 0;
+    let hitStepLimit = false;
 
     try {
       for (let step = 0; step < LOAD_MAX_STEPS && !_aborted; step++) {
@@ -616,6 +615,13 @@
           idleTicks++;
           if (idleTicks >= LOAD_IDLE_LIMIT) break;
         }
+
+        if (step === LOAD_MAX_STEPS - 1) {
+          const latestTotal = getActiveUserdataTotal(collectCurators().curators);
+          if (latestTotal === null || curCount < latestTotal) {
+            hitStepLimit = true;
+          }
+        }
       }
 
       if (typeof window.scrollTo === 'function') {
@@ -626,6 +632,8 @@
       _runningMode = '';
       if (_aborted) {
         _statusNote = 'Stopped loading (' + collectCurators().curators.length + ' loaded)';
+      } else if (hitStepLimit) {
+        _statusNote = 'Reached load limit (' + collectCurators().curators.length + ' loaded)';
       }
       await renderAll();
     }
@@ -663,46 +671,12 @@
     params.append('sessionid', sessionId);
     params.append('follow', '0');
 
-    const url = window.location.origin + '/curators/ajaxfollow';
-
-    for (let attempt = 0; attempt < 2; attempt++) {
-      let res;
-      try {
-        res = await fetch(url, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-            'X-Requested-With': 'XMLHttpRequest'
-          },
-          body: params.toString()
-        });
-      } catch (err) {
-        return { ok: false, reason: 'Network error' };
-      }
-
-      if (res.status === 429) {
-        if (attempt === 0 && !_aborted) {
-          await SBT_Utils.delay(RATE_LIMIT_DELAY_MS);
-          continue;
-        }
-        return { ok: false, reason: 'Rate limited (429)' };
-      }
-
-      if (!res.ok) {
-        return { ok: false, reason: 'HTTP ' + res.status };
-      }
-
-      let text = '';
-      try {
-        text = await res.text();
-      } catch (e) {
-        return { ok: true };
-      }
-      return parseAjaxFollowResponse(text);
-    }
-
-    return { ok: false, reason: 'Rate limited' };
+    return SBT_Utils.postFormWithRateLimitRetry(
+      window.location.origin + '/curators/ajaxfollow',
+      params.toString(),
+      parseAjaxFollowResponse,
+      { rateLimitDelayMs: RATE_LIMIT_DELAY_MS, isAbortedFn: () => _aborted }
+    );
   }
 
   async function runUnfollowUnpinned(targets) {
@@ -724,59 +698,51 @@
     await renderAll();
 
     let failedCount = 0;
-    let consecutiveFailures = 0;
     let lastError = '';
 
     try {
-      for (let i = 0; i < targets.length; i++) {
-        if (_aborted) break;
-
-        const target = targets[i];
-        if (!target || target.card.dataset.sbtUnfollowed === '1') continue;
-
-        const res = await unfollowSingleCurator(target, sessionId);
-        if (res.ok) {
-          _unfollowedCount++;
-          consecutiveFailures = 0;
-          _unfollowedThisSession.add(target.clanId);
-
-          _applyingDom = true;
-          try {
-            target.card.dataset.sbtUnfollowed = '1';
-            target.card.classList.remove('followed');
-            target.card.style.display = 'none';
-            if (target.followingBtn) target.followingBtn.style.display = 'none';
-            if (target.followBtn) target.followBtn.style.display = '';
-            target.isUnfollowed = true;
-            target.isHidden = true;
-            updateCapsuleVisibility(document.getElementById('CuratorsRows'));
-          } finally {
-            _applyingDom = false;
-          }
-
-          if (_state && _state.knownItems && _state.knownItems[target.numericId]) {
-            delete _state.knownItems[target.numericId];
-          }
-        } else {
-          failedCount++;
-          consecutiveFailures++;
-          lastError = res.reason || 'Failed';
-          if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-            break;
+      const outcome = await SBT_Utils.runTrackedBatchLoop(
+        targets,
+        (target) => unfollowSingleCurator(target, sessionId),
+        {
+          stepDelayMs: STEP_DELAY_MS,
+          maxConsecutiveFailures: MAX_CONSECUTIVE_FAILURES,
+          isAbortedFn: () => _aborted,
+          shouldSkipItemFn: (target) => target.card.dataset.sbtUnfollowed === '1',
+          onItemOutcome: (target, res) => {
+            if (res && res.ok) {
+              _unfollowedCount++;
+              _unfollowedThisSession.add(target.clanId);
+              _applyingDom = true;
+              try {
+                target.card.dataset.sbtUnfollowed = '1';
+                target.card.classList.remove('followed');
+                target.card.style.display = 'none';
+                if (target.followingBtn) target.followingBtn.style.display = 'none';
+                if (target.followBtn) target.followBtn.style.display = '';
+                target.isUnfollowed = true;
+                target.isHidden = true;
+                updateCapsuleVisibility(document.getElementById('CuratorsRows'));
+              } finally {
+                _applyingDom = false;
+              }
+              if (_state && _state.knownItems && _state.knownItems[target.numericId]) {
+                delete _state.knownItems[target.numericId];
+              }
+            }
+          },
+          onStepTick: () => {
+            _applyingDom = true;
+            try {
+              renderToolbar(collectCurators().curators, _state);
+            } finally {
+              _applyingDom = false;
+            }
           }
         }
-
-        _applyingDom = true;
-        try {
-          renderToolbar(collectCurators().curators, _state);
-        } finally {
-          _applyingDom = false;
-        }
-
-        if (!_aborted && i < targets.length - 1) {
-          await SBT_Utils.delay(STEP_DELAY_MS);
-        }
-      }
+      );
+      failedCount = outcome.failed;
+      lastError = outcome.lastError;
     } finally {
       if (_state) {
         await SBT_Utils.saveTrackedCollectionState(STORAGE_KEY, _state, STORAGE_MAP_KEY);
@@ -794,72 +760,61 @@
     }
   }
 
-  async function renderAll() {
-    if (_isRendering) {
-      _pendingRender = true;
-      return;
-    }
-    _isRendering = true;
-    try {
-      do {
-        _pendingRender = false;
-        if (!isFollowedCuratorsPage() || !hasLoggedInContext()) return;
+  const scheduler = SBT_Utils.createRenderScheduler(
+    async () => {
+      if (!isFollowedCuratorsPage() || !hasLoggedInContext()) return;
 
-        const { rowsRoot, slots, curators } = collectCurators();
-        if (!rowsRoot) return;
+      const { rowsRoot, slots, curators } = collectCurators();
+      if (!rowsRoot) return;
 
-        if (!_state) {
-          _state = await SBT_Utils.loadTrackedCollectionState(STORAGE_KEY, STORAGE_MAP_KEY, LEGACY_PREFIX);
-          _initialBaselineSession = !_state.hadStoredData;
+      if (!_state) {
+        _state = await SBT_Utils.loadTrackedCollectionState(STORAGE_KEY, STORAGE_MAP_KEY, LEGACY_PREFIX);
+        _initialBaselineSession = !_state.hadStoredData;
+      }
+
+      const ud = await ensureUserdataCurators();
+      const observedIds = new Set();
+      for (const id of ud.ids) {
+        if (!_unfollowedThisSession.has(id)) observedIds.add(id);
+      }
+      for (const c of curators) {
+        if (!c.isUnfollowed) observedIds.add(c.clanId);
+      }
+
+      const activeDomCount = curators.filter((c) => !c.isUnfollowed).length;
+      const canPrune = ud.loaded && (ud.ids.size > 0 || activeDomCount === 0);
+
+      await SBT_Utils.syncTrackedCollectionState(STORAGE_KEY, _state, observedIds, {
+        allowPrune: canPrune,
+        forceBaseline: _initialBaselineSession,
+        ignoreIds: _unfollowedThisSession,
+        mapKey: STORAGE_MAP_KEY
+      });
+
+      _applyingDom = true;
+      try {
+        applySortToDom(rowsRoot, slots, curators, _state.sortMode, _state);
+        for (const curator of curators) {
+          if (curator.isUnfollowed) continue;
+          renderCardMeta(curator, _state);
+          renderCardPinButton(curator, _state);
         }
+        updateCapsuleVisibility(rowsRoot);
+        renderToolbar(curators, _state);
+      } finally {
+        _applyingDom = false;
+      }
+    },
+    () => _applyingDom || (_isRunning && _runningMode !== 'load'),
+    DEBOUNCE_MS
+  );
 
-        const ud = await ensureUserdataCurators();
-        const observedIds = new Set();
-        for (const id of ud.ids) {
-          if (!_unfollowedThisSession.has(id)) observedIds.add(id);
-        }
-        for (const c of curators) {
-          if (!c.isUnfollowed) observedIds.add(c.clanId);
-        }
-
-        const activeDomCount = curators.filter((c) => !c.isUnfollowed).length;
-        const canPrune = ud.loaded && (ud.ids.size > 0 || activeDomCount === 0);
-
-        await SBT_Utils.syncTrackedCollectionState(STORAGE_KEY, _state, observedIds, {
-          allowPrune: canPrune,
-          forceBaseline: _initialBaselineSession,
-          ignoreIds: _unfollowedThisSession,
-          mapKey: STORAGE_MAP_KEY
-        });
-
-        _applyingDom = true;
-        try {
-          applySortToDom(rowsRoot, slots, curators, _state.sortMode, _state);
-          for (const curator of curators) {
-            if (curator.isUnfollowed) continue;
-            renderCardMeta(curator, _state);
-            renderCardPinButton(curator, _state);
-          }
-          updateCapsuleVisibility(rowsRoot);
-          renderToolbar(curators, _state);
-        } finally {
-          _applyingDom = false;
-        }
-      } while (_pendingRender);
-    } finally {
-      _isRendering = false;
-    }
+  function renderAll() {
+    return scheduler.run();
   }
 
   function scheduleRender() {
-    if (_applyingDom) return;
-    if (_debounceTimer !== null) clearTimeout(_debounceTimer);
-    _debounceTimer = setTimeout(() => {
-      _debounceTimer = null;
-      if (!_isRunning || _runningMode === 'load') {
-        renderAll();
-      }
-    }, DEBOUNCE_MS);
+    scheduler.schedule();
   }
 
   function init() {

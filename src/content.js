@@ -26,7 +26,6 @@
   const dropBonus = SBT_Booster.calculateDropBonus(userLevel);
   const data = {
     isOwnProfile: ownProfile,
-    totalBadges: 0,
     readyToCraft: 0,
     readyToCraftList: [],
     currentLevel: userLevel,
@@ -93,7 +92,6 @@
 
   // Update data and re-render
   data.allBadges = badges;
-  data.totalBadges = badges.length;
   data.totalGames = uniqueAppIds.size;
   data.totalCraftedBadges = craftedBadges.length;
   data.readyToCraft = readyBadges.length;

@@ -11,8 +11,7 @@ const SBT_InventoryUI = (() => {
   const el = SBT_Utils.el;
   let _toolbarEl = null;
   let _toolbarNoticeTimer = null;
-  let _modalEl = null;
-  let _detachModalEscape = null;
+  let _closeCurrentModal = null;
 
   function renderToolbar(container, state, callbacks, afterElement = null) {
     if (_toolbarEl) _toolbarEl.remove();
@@ -140,22 +139,18 @@ const SBT_InventoryUI = (() => {
       if (callbacks.onClose) callbacks.onClose();
     }
 
-    const overlay = el('div', 'sbt-modal-overlay sbt-visible');
-    _modalEl = overlay;
-    if (typeof SBT_Utils.attachModalEscape === 'function') {
-      _detachModalEscape = SBT_Utils.attachModalEscape(overlay, handleModalDismiss);
-    }
-
-    const modal = el('div', 'sbt-modal sbt-sell-modal');
-    overlay.appendChild(modal);
-
-    const header = el('div', 'sbt-modal-header');
-    const headerTitle = el('div', 'sbt-modal-title', 'Prepare Inventory Mass Sale');
-    const closeBtn = el('button', 'sbt-modal-close', 'X');
-    closeBtn.addEventListener('click', handleModalDismiss);
-    header.appendChild(headerTitle);
-    header.appendChild(closeBtn);
-    modal.appendChild(header);
+    const shell = SBT_Utils.createModalShell({
+      modalClass: 'sbt-sell-modal',
+      withHeader: true,
+      title: 'Prepare Inventory Mass Sale',
+      closeLabel: 'X',
+      closeOnBackdrop: false,
+      onDismiss: handleModalDismiss,
+      onEscape: handleModalDismiss
+    });
+    const overlay = shell.overlay;
+    const modal = shell.modal;
+    _closeCurrentModal = shell.close;
 
     const adjustBar = el('div', 'sbt-modal-adjust-bar');
     adjustBar.appendChild(el('span', 'sbt-adjust-label', 'Quick Adjust:'));
@@ -389,13 +384,13 @@ const SBT_InventoryUI = (() => {
       const activeRows = rowStates.filter((s) => s.included);
       if (activeRows.length === 0) {
         loadingStatusEl.textContent = 'Select at least one item to sell.';
-        loadingStatusEl.classList.add('sbt-gc-price-error');
+        loadingStatusEl.classList.add('sbt-text-error');
         return;
       }
 
       if (activeRows.some((s) => !s.priceLoaded || s.buyerPriceCents < s.minBuyerCents)) {
         loadingStatusEl.textContent = 'Wait for prices or enter prices manually for selected rows.';
-        loadingStatusEl.classList.add('sbt-gc-price-error');
+        loadingStatusEl.classList.add('sbt-text-error');
         return;
       }
 
@@ -472,7 +467,7 @@ const SBT_InventoryUI = (() => {
       sumGross.textContent = 'Total Buyer: ' + SBT_Fees.formatCentsToCurrency(grossCents, walletCurrency);
       sumNet.textContent = 'Net Profit: ' + SBT_Fees.formatCentsToCurrency(netCents, walletCurrency);
 
-      loadingStatusEl.classList.remove('sbt-gc-price-error');
+      loadingStatusEl.classList.remove('sbt-text-error');
       if (loadedCount < rowStates.length) {
         if (fetchingFinished) {
           loadingStatusEl.textContent = fetchingRateLimited
@@ -618,13 +613,10 @@ const SBT_InventoryUI = (() => {
   }
 
   function closeModal() {
-    if (_detachModalEscape) {
-      _detachModalEscape();
-      _detachModalEscape = null;
-    }
-    if (_modalEl) {
-      _modalEl.remove();
-      _modalEl = null;
+    if (_closeCurrentModal) {
+      const closeFn = _closeCurrentModal;
+      _closeCurrentModal = null;
+      closeFn();
     }
   }
 

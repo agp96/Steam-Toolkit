@@ -43,6 +43,10 @@
     };
   }
 
+  function makeItemKey(clean) {
+    return clean.appid + '_' + clean.contextid + '_' + clean.assetid;
+  }
+
   function collectFromInventoryObject(inv, itemMap) {
     if (!inv || typeof inv !== 'object') return;
     const invAppId = String(inv.m_appid || '');
@@ -62,7 +66,7 @@
 
         const clean = extractCleanItem(asset, desc, invAppId, invContextId);
         if (clean) {
-          itemMap.set(clean.assetid, clean);
+          itemMap.set(makeItemKey(clean), clean);
         }
       }
     }
@@ -114,7 +118,7 @@
         const desc = rgItem.description || rgItem;
         const clean = extractCleanItem(rgItem, desc, rgItem.appid || invAppId, rgItem.contextid || invContextId);
         if (clean) {
-          itemMap.set(clean.assetid, clean);
+          itemMap.set(makeItemKey(clean), clean);
         }
       }
     }
