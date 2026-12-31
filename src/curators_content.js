@@ -15,7 +15,7 @@
   const el = SBT_Utils.el;
   const BAR_ID = 'sbt-curators-bar';
   const SORT_SELECT_ID = 'sbt-curators-sort';
-  const STORAGE_KEY = 'sbt_curators_state';
+  const STORAGE_BASE_KEY = 'sbt_curators_state';
   const SKIP_CONFIRM_KEY = 'sbt_skip_confirm_curators_unfollow';
   const LEGACY_PREFIX = 'sbt_curators_state_';
   const STORAGE_MAP_KEY = 'knownCurators';
@@ -27,6 +27,7 @@
   const MAX_CONSECUTIVE_FAILURES = 3;
   const DEBOUNCE_MS = 160;
 
+  let _storageKey = null;
   let _state = null;
   let _userdata = null;
   let _initialBaselineSession = false;
@@ -35,10 +36,18 @@
   let _isCheckingConfirm = false;
   let _runningMode = ''; // 'unfollow' | 'load'
   let _aborted = false;
+  let _batchAbortController = null;
   let _unfollowedCount = 0;
   let _targetTotal = 0;
   let _statusNote = '';
   let _applyingDom = false;
+
+  function getCuratorsStorageKey() {
+    if (!_storageKey) {
+      _storageKey = LEGACY_PREFIX + SBT_Utils.getAccountStorageScope();
+    }
+    return _storageKey;
+  }
 
   function isFollowedCuratorsPage() {
     const path = window.location.pathname || '';
@@ -317,7 +326,7 @@
         } else {
           _state.pinnedSet.add(curator.numericId);
         }
-        await SBT_Utils.saveTrackedCollectionState(STORAGE_KEY, _state, STORAGE_MAP_KEY);
+        await SBT_Utils.saveTrackedCollectionState(getCuratorsStorageKey(), _state, STORAGE_MAP_KEY);
         renderAll();
       }
     });
@@ -397,7 +406,7 @@
         const nextMode = select.value;
         if (!SBT_Utils.VALID_TRACKED_SORT_MODES.has(nextMode)) return;
         _state.sortMode = nextMode;
-        await SBT_Utils.saveTrackedCollectionState(STORAGE_KEY, _state, STORAGE_MAP_KEY);
+        await SBT_Utils.saveTrackedCollectionState(getCuratorsStorageKey(), _state, STORAGE_MAP_KEY);
         renderAll();
       });
 
@@ -422,6 +431,7 @@
       stopBtn.addEventListener('click', () => {
         _aborted = true;
         stopBtn.disabled = true;
+        if (_batchAbortController) _batchAbortController.abort();
       });
 
       const resetWarnBtn = SBT_Utils.createResetWarningButton(SKIP_CONFIRM_KEY, () => {
@@ -583,7 +593,8 @@
     _statusNote = '';
     await renderAll();
 
-    let prevCount = collectCurators().curators.length;
+    const getLoadedActiveCount = () => collectCurators().curators.filter((c) => !c.isUnfollowed).length;
+    let prevCount = getLoadedActiveCount();
     let idleTicks = 0;
     let hitStepLimit = false;
 
@@ -604,7 +615,7 @@
 
         await SBT_Utils.delay(LOAD_SCROLL_STEP_MS);
 
-        const curCount = collectCurators().curators.length;
+        const curCount = getLoadedActiveCount();
         const loadingEl = document.getElementById('Curators_loading');
         const isStillLoading = Boolean(loadingEl && loadingEl.style && loadingEl.style.display !== 'none');
 
@@ -630,10 +641,11 @@
     } finally {
       _isRunning = false;
       _runningMode = '';
+      const loadedCount = getLoadedActiveCount();
       if (_aborted) {
-        _statusNote = 'Stopped loading (' + collectCurators().curators.length + ' loaded)';
+        _statusNote = 'Stopped loading (' + loadedCount + ' loaded)';
       } else if (hitStepLimit) {
-        _statusNote = 'Reached load limit (' + collectCurators().curators.length + ' loaded)';
+        _statusNote = 'Reached load limit (' + loadedCount + ' loaded)';
       }
       await renderAll();
     }
@@ -661,7 +673,7 @@
     return { ok: false, reason: 'Unexpected response' };
   }
 
-  async function unfollowSingleCurator(curator, sessionId) {
+  async function unfollowSingleCurator(curator, sessionId, signal) {
     if (!curator || !curator.clanId || !sessionId) {
       return { ok: false, reason: 'Missing sessionid or clanid' };
     }
@@ -675,7 +687,7 @@
       window.location.origin + '/curators/ajaxfollow',
       params.toString(),
       parseAjaxFollowResponse,
-      { rateLimitDelayMs: RATE_LIMIT_DELAY_MS, isAbortedFn: () => _aborted }
+      { rateLimitDelayMs: RATE_LIMIT_DELAY_MS, isAbortedFn: () => _aborted, signal }
     );
   }
 
@@ -692,6 +704,8 @@
     _isRunning = true;
     _runningMode = 'unfollow';
     _aborted = false;
+    _batchAbortController = new AbortController();
+    const signal = _batchAbortController.signal;
     _unfollowedCount = 0;
     _targetTotal = targets.length;
     _statusNote = '';
@@ -703,11 +717,12 @@
     try {
       const outcome = await SBT_Utils.runTrackedBatchLoop(
         targets,
-        (target) => unfollowSingleCurator(target, sessionId),
+        (target) => unfollowSingleCurator(target, sessionId, signal),
         {
           stepDelayMs: STEP_DELAY_MS,
           maxConsecutiveFailures: MAX_CONSECUTIVE_FAILURES,
           isAbortedFn: () => _aborted,
+          signal,
           shouldSkipItemFn: (target) => target.card.dataset.sbtUnfollowed === '1',
           onItemOutcome: (target, res) => {
             if (res && res.ok) {
@@ -744,8 +759,9 @@
       failedCount = outcome.failed;
       lastError = outcome.lastError;
     } finally {
+      _batchAbortController = null;
       if (_state) {
-        await SBT_Utils.saveTrackedCollectionState(STORAGE_KEY, _state, STORAGE_MAP_KEY);
+        await SBT_Utils.saveTrackedCollectionState(getCuratorsStorageKey(), _state, STORAGE_MAP_KEY);
       }
       _isRunning = false;
       _runningMode = '';
@@ -767,8 +783,16 @@
       const { rowsRoot, slots, curators } = collectCurators();
       if (!rowsRoot) return;
 
+      const storageKey = getCuratorsStorageKey();
       if (!_state) {
-        _state = await SBT_Utils.loadTrackedCollectionState(STORAGE_KEY, STORAGE_MAP_KEY, LEGACY_PREFIX);
+        const candidates = SBT_Utils.getTrackedAccountCandidateKeys(STORAGE_BASE_KEY, LEGACY_PREFIX);
+        _state = await SBT_Utils.loadTrackedCollectionState(
+          storageKey,
+          STORAGE_MAP_KEY,
+          LEGACY_PREFIX,
+          candidates,
+          STORAGE_BASE_KEY
+        );
         _initialBaselineSession = !_state.hadStoredData;
       }
 
@@ -782,10 +806,15 @@
       }
 
       const activeDomCount = curators.filter((c) => !c.isUnfollowed).length;
-      const canPrune = ud.loaded && (ud.ids.size > 0 || activeDomCount === 0);
+      const noResultsEl = document.getElementById('Curators_no_results');
+      const isExplicitlyEmpty = Boolean(noResultsEl && noResultsEl.style && noResultsEl.style.display !== 'none');
+      const canPrune = ud.loaded
+        && !hasActiveSearchFilter()
+        && (ud.ids.size > 0 || (activeDomCount === 0 && isExplicitlyEmpty));
 
-      await SBT_Utils.syncTrackedCollectionState(STORAGE_KEY, _state, observedIds, {
+      await SBT_Utils.syncTrackedCollectionState(storageKey, _state, observedIds, {
         allowPrune: canPrune,
+        prunePinned: canPrune,
         forceBaseline: _initialBaselineSession,
         ignoreIds: _unfollowedThisSession,
         mapKey: STORAGE_MAP_KEY

@@ -21,6 +21,7 @@
 
   const _itemDictByKey = new Map();
   const _selectedItemsMap = new Map(); // appid_contextid_assetid -> item snapshot
+  const _soldCountsByKey = new Map(); // appid_contextid_assetid -> sold unit count this session
 
   function makeItemKey(appid, contextid, assetid) {
     return String(appid || '') + '_' + String(contextid || '') + '_' + String(assetid || '');
@@ -79,7 +80,7 @@
     const ownerId = data.activeInventory && data.activeInventory.steamid;
     if (!viewerId) return false;
     if (ownerId) return String(ownerId) === String(viewerId);
-    return isOwnInventoryUrl(pageCfg);
+    return isOwnInventoryUrl();
   }
 
   function disableForForeignInventory() {
@@ -115,17 +116,27 @@
     _bridgeData = data;
     data.items.forEach((item) => {
       const key = makeItemKey(item.appid, item.contextid, item.assetid);
+      const soldCount = _soldCountsByKey.get(key) || 0;
+      const remainingAmount = Math.max(0, (Number(item.amount) || 1) - soldCount);
+      if (remainingAmount <= 0) {
+        _itemDictByKey.delete(key);
+        _selectedItemsMap.delete(key);
+        return;
+      }
+
+      const adjustedItem = soldCount > 0 ? { ...item, amount: remainingAmount } : item;
       const existing = _itemDictByKey.get(key);
       // Avoid overwriting a previously resolved item name with an incomplete snapshot
-      const merged = (existing && !item.market_hash_name && existing.market_hash_name)
-        ? { ...existing, ...item, name: existing.name, market_hash_name: existing.market_hash_name }
-        : item;
+      const merged = (existing && !adjustedItem.market_hash_name && existing.market_hash_name)
+        ? { ...existing, ...adjustedItem, name: existing.name, market_hash_name: existing.market_hash_name }
+        : adjustedItem;
       _itemDictByKey.set(key, merged);
       if (_selectedItemsMap.has(key)) {
         _selectedItemsMap.set(key, merged);
       }
     });
     syncSelectedHolderClasses();
+    SBT_InventoryUI.updateToolbarCount(_selectedItemsMap.size);
     return _ownInventory;
   }
 
@@ -280,7 +291,8 @@
       if (item.marketable === false || item.marketable === 0) {
         return;
       }
-      selectedList.push({ ...item });
+      const resolvedAppId = String(item.appid || _bridgeData.activeInventory?.appid || '753');
+      selectedList.push({ ...item, appid: resolvedAppId });
     });
 
     if (selectedList.length === 0) {
@@ -396,6 +408,7 @@
         callbacks.onProgress(current, total, item, res, item._rowState);
         if (res.success) {
           const keyId = makeItemKey(item.appid, item.contextid, item.assetid);
+          _soldCountsByKey.set(keyId, (_soldCountsByKey.get(keyId) || 0) + 1);
           _selectedItemsMap.delete(keyId);
           const stored = _itemDictByKey.get(keyId);
           if (stored && Number(stored.amount) > 1) {
@@ -475,7 +488,7 @@
       ? SBT_Utils.parseApplicationConfig()
       : null;
     if (pageCfg && pageCfg.loggedIn === false) return;
-    if (!isOwnInventoryUrl(pageCfg)) {
+    if (!isOwnInventoryUrl()) {
       _ownInventory = false;
       return;
     }

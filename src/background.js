@@ -19,6 +19,7 @@ const STM_BOTS_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const DEFAULT_USD_TO_EUR = 0.92;
 const ODS_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000; // Auto-sync Drive every 6 hours
 const ODS_SYNC_RETRY_COOLDOWN_MS = 5 * 60 * 1000; // Cooldown after failed background sync
+const ODS_SYNC_FAIL_KEY = 'sbt_ods_sync_fail_v1';
 
 let _activeSyncPromise = null;
 let _usdRatesPromise = null;
@@ -129,10 +130,7 @@ async function handleParseOdsBase64(base64) {
   return { success: true, totalGames: parsedLib.uniqueGames };
 }
 
-async function handleSyncDriveUrl(rawUrl) {
-  const cleanUrl = (rawUrl || '').trim();
-  if (!cleanUrl) throw new Error('Empty URL');
-
+async function performSyncDriveUrl(cleanUrl) {
   const buffer = await downloadCloudOdsFile(cleanUrl);
   const parsedLib = await SBT_ODS.parseODSBuffer(buffer);
 
@@ -142,10 +140,29 @@ async function handleSyncDriveUrl(rawUrl) {
     sbt_drive_url: cleanUrl,
     sbt_drive_last_sync: Date.now()
   });
-  await browser.storage.local.remove(['sbt_onedrive_url', 'sbt_onedrive_last_sync']).catch(() => {});
-  await writeSessionTtlEntry('sbt_ods_sync_fail_v1', { url: '' }, 1000).catch(() => {});
+  await browser.storage.local.remove(['sbt_onedrive_url', 'sbt_onedrive_last_sync', ODS_SYNC_FAIL_KEY]).catch(() => {});
 
   return { success: true, totalGames: parsedLib.uniqueGames };
+}
+
+function handleSyncDriveUrl(rawUrl) {
+  const cleanUrl = (rawUrl || '').trim();
+  if (!cleanUrl) return Promise.reject(new Error('Empty URL'));
+
+  const prev = _activeSyncPromise;
+  const run = (async () => {
+    if (prev) {
+      await prev.catch(() => {});
+    }
+    return await performSyncDriveUrl(cleanUrl);
+  })();
+
+  _activeSyncPromise = run;
+  return run.finally(() => {
+    if (_activeSyncPromise === run) {
+      _activeSyncPromise = null;
+    }
+  });
 }
 
 function isZipBuffer(buffer) {
@@ -234,6 +251,16 @@ async function downloadCloudOdsFile(shareUrl) {
     }
   }
 
+function isOneDriveHost(host) {
+  return host === 'onedrive.live.com'
+    || host.endsWith('.onedrive.live.com')
+    || host === '1drv.ms'
+    || host.endsWith('.1drv.ms')
+    || host === '1drv.com'
+    || host.endsWith('.1drv.com')
+    || host.endsWith('.sharepoint.com');
+}
+
   // 3. OneDrive / SharePoint / direct .ods URL
   const directUrlObj = new URL(parsedUrl.href);
   if (/embed/i.test(directUrlObj.pathname)) {
@@ -244,12 +271,14 @@ async function downloadCloudOdsFile(shareUrl) {
   }
   const directUrl = directUrlObj.href;
 
-  try {
-    const b64 = encodeUtf8Base64Url(shareUrl.trim());
-    const apiUrl = 'https://api.onedrive.com/v1.0/shares/u!' + b64 + '/root/content';
-    const buf = await fetchZipBuffer(apiUrl);
-    if (buf) return buf;
-  } catch (e) { /* continue */ }
+  if (isOneDriveHost(host)) {
+    try {
+      const b64 = encodeUtf8Base64Url(shareUrl.trim());
+      const apiUrl = 'https://api.onedrive.com/v1.0/shares/u!' + b64 + '/root/content';
+      const buf = await fetchZipBuffer(apiUrl);
+      if (buf) return buf;
+    } catch (e) { /* continue */ }
+  }
 
   const resp = await fetch(directUrl);
   if (!resp.ok) throw new Error('HTTP ' + resp.status);
@@ -267,7 +296,8 @@ async function handleCheckOdsGame(rawTitle) {
     'sbt_drive_url',
     'sbt_drive_last_sync',
     'sbt_onedrive_url',
-    'sbt_onedrive_last_sync'
+    'sbt_onedrive_last_sync',
+    ODS_SYNC_FAIL_KEY
   ]);
 
   let lib = stored.sbt_ods_library;
@@ -275,22 +305,29 @@ async function handleCheckOdsGame(rawTitle) {
   const driveUrl = stored.sbt_drive_url || stored.sbt_onedrive_url;
   const lastSync = stored.sbt_drive_last_sync || stored.sbt_onedrive_last_sync || 0;
 
-  const failEntry = await readSessionTtlEntry('sbt_ods_sync_fail_v1');
-  const inFailCooldown = Boolean(failEntry && failEntry.url && failEntry.url === driveUrl);
+  const failEntry = stored[ODS_SYNC_FAIL_KEY];
+  const inFailCooldown = Boolean(
+    failEntry
+    && failEntry.url
+    && failEntry.url === driveUrl
+    && failEntry.expiresAt
+    && Date.now() < failEntry.expiresAt
+  );
   if (!isLocalSource && driveUrl && !inFailCooldown && (!lib || (Date.now() - lastSync > ODS_SYNC_INTERVAL_MS))) {
     try {
-      if (!_activeSyncPromise) {
-        _activeSyncPromise = handleSyncDriveUrl(driveUrl).finally(() => {
-          _activeSyncPromise = null;
-        });
-      }
-      const syncRes = await _activeSyncPromise;
-      if (syncRes.success) {
+      const syncPromise = _activeSyncPromise || handleSyncDriveUrl(driveUrl);
+      const syncRes = await syncPromise;
+      if (syncRes && syncRes.success) {
         const refreshed = await browser.storage.local.get('sbt_ods_library');
         lib = refreshed.sbt_ods_library;
       }
     } catch (e) {
-      await writeSessionTtlEntry('sbt_ods_sync_fail_v1', { url: driveUrl }, ODS_SYNC_RETRY_COOLDOWN_MS).catch(() => {});
+      await browser.storage.local.set({
+        [ODS_SYNC_FAIL_KEY]: {
+          url: driveUrl,
+          expiresAt: Date.now() + ODS_SYNC_RETRY_COOLDOWN_MS
+        }
+      }).catch(() => {});
     }
   }
 
@@ -841,7 +878,9 @@ async function handleCardsAndBoosterRequest(
     boosterMarketUrl
   };
 
-  const searchSucceeded = cardsRes && cardsRes.ok && (!boosterRes || boosterRes.ok);
+  const cardsValid = Boolean(cardsRes && cardsRes.ok && cardsRes.data && cardsRes.data.success !== false);
+  const boosterValid = !boosterRes || Boolean(boosterRes.ok && boosterRes.data && boosterRes.data.success !== false);
+  const searchSucceeded = cardsValid && boosterValid;
   if (searchSucceeded) {
     let ttlMs = 0;
     if (boosterPrice && !boosterPrice.includes('(sell)') && data.totalCards > 0) {
@@ -1104,7 +1143,7 @@ function setBucketEntriesBatch(bucketKey, maxEntries, batchItems) {
 
     const entries = Object.entries(pruned);
     if (entries.length > maxEntries) {
-      entries.sort((a, b) => (a[1].expiresAt || 0) - (b[1].expiresAt || 0));
+      entries.sort((a, b) => (a[1].updatedAt || a[1].expiresAt || 0) - (b[1].updatedAt || b[1].expiresAt || 0));
       const trimmed = {};
       for (const [k, v] of entries.slice(entries.length - maxEntries)) {
         trimmed[k] = v;

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Steam Toolkit",
-  "version": "2.11.13",
+  "version": "2.12",
   "description": "Steam toolkit: badge stats, mass crafter & ASF/STM bots, card & market order/listing prices, inventory mass seller, and a Store bar with .ods library tags, booster bids, ITAD/Fanatical deals, HLTB & OpenCritic.",
   "browser_specific_settings": {
     "gecko": {
@@ -21,7 +21,7 @@
     "unlimitedStorage"
   ],
   "host_permissions": [
-    "*://steamcommunity.com/*",
+    "https://steamcommunity.com/*",
     "https://api.augmentedsteam.com/*",
     "https://www.cheapshark.com/*",
     "https://api.frankfurter.app/*",
@@ -50,9 +50,9 @@
   "content_scripts": [
     {
       "matches": [
-        "*://steamcommunity.com/id/*/badges*",
-        "*://steamcommunity.com/profiles/*/badges*",
-        "*://steamcommunity.com/my/badges*"
+        "https://steamcommunity.com/id/*/badges*",
+        "https://steamcommunity.com/profiles/*/badges*",
+        "https://steamcommunity.com/my/badges*"
       ],
       "js": [
         "src/shared_utils.js",
@@ -71,9 +71,9 @@
     },
     {
       "matches": [
-        "*://steamcommunity.com/id/*/inventory*",
-        "*://steamcommunity.com/profiles/*/inventory*",
-        "*://steamcommunity.com/my/inventory*"
+        "https://steamcommunity.com/id/*/inventory*",
+        "https://steamcommunity.com/profiles/*/inventory*",
+        "https://steamcommunity.com/my/inventory*"
       ],
       "js": [
         "src/inventory_bridge.js"
@@ -83,9 +83,9 @@
     },
     {
       "matches": [
-        "*://steamcommunity.com/id/*/inventory*",
-        "*://steamcommunity.com/profiles/*/inventory*",
-        "*://steamcommunity.com/my/inventory*"
+        "https://steamcommunity.com/id/*/inventory*",
+        "https://steamcommunity.com/profiles/*/inventory*",
+        "https://steamcommunity.com/my/inventory*"
       ],
       "js": [
         "src/shared_utils.js",
@@ -101,9 +101,9 @@
     },
     {
       "matches": [
-        "*://steamcommunity.com/id/*/gamecards/*",
-        "*://steamcommunity.com/profiles/*/gamecards/*",
-        "*://steamcommunity.com/my/gamecards/*"
+        "https://steamcommunity.com/id/*/gamecards/*",
+        "https://steamcommunity.com/profiles/*/gamecards/*",
+        "https://steamcommunity.com/my/gamecards/*"
       ],
       "js": [
         "src/shared_utils.js",
@@ -116,7 +116,7 @@
     },
     {
       "matches": [
-        "*://steamcommunity.com/market*"
+        "https://steamcommunity.com/market*"
       ],
       "js": [
         "src/shared_utils.js",
@@ -129,12 +129,12 @@
     },
     {
       "matches": [
-        "*://steamcommunity.com/id/*/games*",
-        "*://steamcommunity.com/profiles/*/games*",
-        "*://steamcommunity.com/my/games*",
-        "*://steamcommunity.com/id/*/followedgames*",
-        "*://steamcommunity.com/profiles/*/followedgames*",
-        "*://steamcommunity.com/my/followedgames*"
+        "https://steamcommunity.com/id/*/games*",
+        "https://steamcommunity.com/profiles/*/games*",
+        "https://steamcommunity.com/my/games*",
+        "https://steamcommunity.com/id/*/followedgames*",
+        "https://steamcommunity.com/profiles/*/followedgames*",
+        "https://steamcommunity.com/my/followedgames*"
       ],
       "js": [
         "src/shared_utils.js",
@@ -147,9 +147,9 @@
     },
     {
       "matches": [
-        "*://steamcommunity.com/id/*/groups*",
-        "*://steamcommunity.com/profiles/*/groups*",
-        "*://steamcommunity.com/my/groups*"
+        "https://steamcommunity.com/id/*/groups*",
+        "https://steamcommunity.com/profiles/*/groups*",
+        "https://steamcommunity.com/my/groups*"
       ],
       "js": [
         "src/shared_utils.js",
@@ -162,7 +162,7 @@
     },
     {
       "matches": [
-        "*://store.steampowered.com/app/*"
+        "https://store.steampowered.com/app/*"
       ],
       "js": [
         "src/shared_utils.js",
@@ -175,7 +175,7 @@
     },
     {
       "matches": [
-        "*://store.steampowered.com/curators/*"
+        "https://store.steampowered.com/curators/*"
       ],
       "js": [
         "src/shared_utils.js",

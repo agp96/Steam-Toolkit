@@ -8,6 +8,10 @@
 (async function SBT_Main() {
   'use strict';
 
+  if (!/^\/(?:id\/[^/]+|profiles\/\d+|my)\/badges\/?$/i.test(window.location.pathname || '')) {
+    return;
+  }
+
   // 1. Parse page-level data (level, XP — only need current page for these)
   const ownProfile = SBT_Parser.isOwnProfile();
   const userLevel = SBT_Parser.parseUserLevel();

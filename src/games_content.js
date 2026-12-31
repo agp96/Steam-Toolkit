@@ -182,6 +182,12 @@
     if (searchBox) searchBox.classList.remove('sbt-games-search-box');
   }
 
+  function hasActiveSearchFilter() {
+    const currentAnchor = findSearchAnchor();
+    const input = currentAnchor && currentAnchor.input;
+    return Boolean(input && String(input.value || '').trim());
+  }
+
   function renderControl() {
     if (!isOwnGamesPage() || !isFollowedTab()) {
       removeControl();
@@ -213,7 +219,7 @@
         const effectiveCount = followedCount !== null ? followedCount : visibleRows.length;
         if (effectiveCount <= 0 && visibleRows.length === 0) return;
 
-        const hasFilter = Boolean(anchor.input && String(anchor.input.value || '').trim());
+        const hasFilter = hasActiveSearchFilter();
         _isCheckingConfirm = true;
         let skipConfirm = false;
         try {
@@ -319,7 +325,7 @@
       const stillPresent = currentRows.some((r) => r.appId === appId);
       const currentCount = getFollowedCount();
 
-      if (!stillPresent || (prevTabCount !== null && currentCount !== null && currentCount < prevTabCount)) {
+      if (!rowEntry.row.isConnected && !stillPresent) {
         return true;
       }
 
@@ -335,7 +341,7 @@
       await SBT_Utils.delay(POLL_INTERVAL_MS);
     }
 
-    return !findFollowedRows().some((r) => r.appId === appId);
+    return !rowEntry.row.isConnected && !findFollowedRows().some((r) => r.appId === appId);
   }
 
   async function runUnfollowAll() {
@@ -428,8 +434,7 @@
         const node = m.target && (m.target.nodeType === 1 ? m.target : m.target.parentElement);
         return node && (
           node.id === WRAP_ID ||
-          Boolean(node.closest('#' + WRAP_ID)) ||
-          (m.type === 'attributes' && (node.classList.contains('sbt-games-bar-host') || node.classList.contains('sbt-games-search-box')))
+          Boolean(node.closest('#' + WRAP_ID))
         );
       });
       if (onlyOwn) return;

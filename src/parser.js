@@ -170,7 +170,12 @@ const SBT_Parser = (() => {
         // Trust the presence of Steam's craft button (event/sale badges may exceed level 5)
         badge.isReadyToCraft = true;
         const innerLink = craftBtn.querySelector ? craftBtn.querySelector('a') : null;
-        badge.craftUrl = craftBtn.getAttribute('href') || (innerLink && innerLink.getAttribute('href')) || craftBtn.href || null;
+        const outerLink = craftBtn.closest ? craftBtn.closest('a') : null;
+        badge.craftUrl = craftBtn.getAttribute('href')
+          || (innerLink && innerLink.getAttribute('href'))
+          || (outerLink && outerLink.getAttribute('href'))
+          || craftBtn.href
+          || null;
         if (badge.craftUrl) {
           const seriesMatch = badge.craftUrl.match(/[?&]series=(\d+)/i);
           if (seriesMatch) badge.series = parseInt(seriesMatch[1], 10) || 1;

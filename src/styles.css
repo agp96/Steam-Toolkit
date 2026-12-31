@@ -1534,10 +1534,6 @@ a.sbt-oc-score:hover {
   font-style: italic;
 }
 
-.sbt-mkt-error {
-  color: var(--sbt-error);
-}
-
 .sbt-mkt-retry {
   background: none;
   border: none;
@@ -1639,6 +1635,8 @@ a.sbt-oc-score:hover {
 
 .sbt-games-modal {
   max-width: 440px;
+  padding: 0;
+  overflow: hidden;
 }
 
 .sbt-games-modal-body {
@@ -1813,24 +1811,11 @@ a.sbt-oc-score:hover {
   font-weight: 700;
 }
 
-.sbt-group-tag-pinned {
-  background: rgba(102, 192, 244, 0.18);
-  border-color: var(--sbt-accent-dim);
-  color: var(--sbt-accent);
-  font-weight: 600;
-}
-
 .sbt-group-tag-primary {
   background: rgba(164, 208, 7, 0.14);
   border-color: rgba(164, 208, 7, 0.4);
   color: var(--sbt-price);
   font-weight: 600;
-}
-
-.sbt-group-tag-id {
-  color: var(--sbt-text-muted);
-  font-size: 10px;
-  padding: 1px 2px;
 }
 
 .sbt-group-pin-btn {
@@ -1894,7 +1879,7 @@ a.sbt-oc-score:hover {
   margin: 3px 0 5px 0;
 }
 
-.curator_page .profile .actions {
+#CuratorsRows .curator_page:has(.sbt-curator-pin-btn) .profile .actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;

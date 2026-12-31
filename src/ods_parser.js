@@ -121,14 +121,14 @@ const SBT_ODS = (() => {
     const doc = parser.parseFromString(xmlString, 'application/xml');
     const tables = doc.getElementsByTagNameNS('urn:oasis:names:tc:opendocument:xmlns:table:1.0', 'table');
 
-    const gamesMap = {};
+    const gamesMap = Object.create(null);
     let totalEntries = 0;
 
     function addGameToMap(rawTitle, platform) {
       const clean = normalizeTitle(rawTitle);
       if (clean.length < 2) return;
 
-      if (!gamesMap[clean]) {
+      if (!Object.hasOwn(gamesMap, clean)) {
         gamesMap[clean] = {
           originalTitles: new Set(),
           platforms: new Set()
@@ -151,10 +151,6 @@ const SBT_ODS = (() => {
 
       for (let r = 0; r < rowNodes.length; r++) {
         const rowEl = rowNodes[r];
-        const rowsRepeated = parseInt(
-          rowEl.getAttributeNS('urn:oasis:names:tc:opendocument:xmlns:table:1.0', 'number-rows-repeated') || '1',
-          10
-        ) || 1;
 
         // Extraer hasta 20 columnas para cubrir la columna 15 (P)
         const cells = extractRowCells(rowEl, 20);
@@ -206,8 +202,8 @@ const SBT_ODS = (() => {
     }
 
     // Convertir Sets a Arrays limpios para el almacenamiento local
-    const finalMap = {};
-    for (const key in gamesMap) {
+    const finalMap = Object.create(null);
+    for (const key of Object.keys(gamesMap)) {
       finalMap[key] = {
         originalTitle: Array.from(gamesMap[key].originalTitles)[0],
         platforms: Array.from(gamesMap[key].platforms)
@@ -340,11 +336,12 @@ const SBT_ODS = (() => {
    * Recopila TODAS las plataformas de cualquier variante del título encontrada en la biblioteca ODS.
    */
   function findGameInLibrary(gamesMap, rawTitle) {
+    if (!gamesMap || typeof gamesMap !== 'object') return null;
     const cleanQuery = normalizeTitle(rawTitle);
     if (!cleanQuery) return null;
 
     // 1. Coincidencia exacta con la clave normalizada — devolver sin ejecutar subcadenas
-    if (gamesMap[cleanQuery]) {
+    if (Object.hasOwn(gamesMap, cleanQuery)) {
       return {
         originalTitle: gamesMap[cleanQuery].originalTitle,
         platforms: [...gamesMap[cleanQuery].platforms]
@@ -359,7 +356,7 @@ const SBT_ODS = (() => {
     const queryNums = (cleanQuery.match(/\d+/g) || []).sort().join(',');
     const queryHasVr = /\bvr\b/.test(cleanQuery);
 
-    for (const key in gamesMap) {
+    for (const key of Object.keys(gamesMap)) {
       if (key.length >= 6 && cleanQuery.length >= 6) {
         const shorter = key.length <= cleanQuery.length ? key : cleanQuery;
         const longer = key.length <= cleanQuery.length ? cleanQuery : key;

@@ -13,7 +13,7 @@
   const el = SBT_Utils.el;
   const BAR_ID = 'sbt-groups-bar';
   const SORT_SELECT_ID = 'sbt-groups-sort';
-  const STORAGE_KEY = 'sbt_groups_state';
+  const STORAGE_BASE_KEY = 'sbt_groups_state';
   const SKIP_CONFIRM_KEY = 'sbt_skip_confirm_groups_leave';
   const LEGACY_PREFIX = 'sbt_groups_state_';
   const STORAGE_MAP_KEY = 'knownGroups';
@@ -22,14 +22,23 @@
   const MAX_CONSECUTIVE_FAILURES = 3;
   const DEBOUNCE_MS = 140;
 
+  let _storageKey = null;
   let _state = null;
   let _isRunning = false;
   let _isCheckingConfirm = false;
   let _aborted = false;
+  let _batchAbortController = null;
   let _leftCount = 0;
   let _targetTotal = 0;
   let _statusNote = '';
   let _applyingDom = false;
+
+  function getGroupsStorageKey() {
+    if (!_storageKey) {
+      _storageKey = LEGACY_PREFIX + SBT_Utils.getAccountStorageScope();
+    }
+    return _storageKey;
+  }
 
   function getOwnAvatarHref() {
     return SBT_Utils.getOwnProfileIdsFromDom().ownAvatarHref;
@@ -105,11 +114,11 @@
 
     if (leaveOnclick) {
       const leaveArgs = leaveOnclick.match(
-        /ConfirmLeaveGroup\s*\(\s*['"]?(\d+)['"]?\s*,\s*(['"])((?:\\.|[^\\])*?)\2(?:\s*,\s*['"]#group_(\d+)['"])?/
+        /ConfirmLeaveGroup\s*\(\s*['"]?(\d+)['"]?\s*,\s*(?:'([^'\\]*(?:\\.[^'\\]*)*)'|"([^"\\]*(?:\\.[^"\\]*)*)")(?:\s*,\s*['"]#group_(\d+)['"])?/
       );
       if (leaveArgs) {
         groupId64 = leaveArgs[1] || '';
-        fallbackName = leaveArgs[3] || '';
+        fallbackName = leaveArgs[2] || leaveArgs[3] || '';
         if (!numericId && leaveArgs[4]) {
           numericId = leaveArgs[4];
         }
@@ -148,7 +157,7 @@
 
   function collectGroups() {
     const searchResults = document.getElementById('search_results');
-    if (!searchResults) return { searchResults: null, primaryBreak: null, groups: [] };
+    if (!searchResults) return { searchResults: null, groups: [] };
 
     const primaryBreak = document.getElementById('primaryGroupBreak');
     const hasPrimaryBreak = Boolean(primaryBreak && primaryBreak.parentElement === searchResults);
@@ -167,7 +176,7 @@
       if (data) groups.push(data);
     }
 
-    return { searchResults, primaryBreak: hasPrimaryBreak ? primaryBreak : null, groups };
+    return { searchResults, groups };
   }
 
   function isGroupProtected(group, state) {
@@ -259,7 +268,7 @@
         } else {
           _state.pinnedSet.add(group.numericId);
         }
-        await SBT_Utils.saveTrackedCollectionState(STORAGE_KEY, _state, STORAGE_MAP_KEY);
+        await SBT_Utils.saveTrackedCollectionState(getGroupsStorageKey(), _state, STORAGE_MAP_KEY);
         renderAll();
       }
     });
@@ -302,7 +311,7 @@
         const nextMode = select.value;
         if (!SBT_Utils.VALID_TRACKED_SORT_MODES.has(nextMode)) return;
         _state.sortMode = nextMode;
-        await SBT_Utils.saveTrackedCollectionState(STORAGE_KEY, _state, STORAGE_MAP_KEY);
+        await SBT_Utils.saveTrackedCollectionState(getGroupsStorageKey(), _state, STORAGE_MAP_KEY);
         renderAll();
       });
 
@@ -318,6 +327,7 @@
       stopBtn.addEventListener('click', () => {
         _aborted = true;
         stopBtn.disabled = true;
+        if (_batchAbortController) _batchAbortController.abort();
       });
 
       const resetWarnBtn = SBT_Utils.createResetWarningButton(SKIP_CONFIRM_KEY, () => {
@@ -460,7 +470,7 @@
     return { ok: true };
   }
 
-  async function leaveSingleGroup(group, sessionId, homeProcessUrl) {
+  async function leaveSingleGroup(group, sessionId, homeProcessUrl, signal) {
     if (!group || !group.groupId64 || !sessionId) {
       return { ok: false, reason: 'Missing sessionID or groupId' };
     }
@@ -487,7 +497,7 @@
         }
         return checkLeaveResponseHtml(trimmed, group);
       },
-      { rateLimitDelayMs: RATE_LIMIT_DELAY_MS, isAbortedFn: () => _aborted }
+      { rateLimitDelayMs: RATE_LIMIT_DELAY_MS, isAbortedFn: () => _aborted, signal }
     );
   }
 
@@ -504,6 +514,8 @@
     const homeProcessUrl = getHomeProcessUrl();
     _isRunning = true;
     _aborted = false;
+    _batchAbortController = new AbortController();
+    const signal = _batchAbortController.signal;
     _leftCount = 0;
     _targetTotal = targets.length;
     _statusNote = '';
@@ -515,11 +527,12 @@
     try {
       const outcome = await SBT_Utils.runTrackedBatchLoop(
         targets,
-        (target) => leaveSingleGroup(target, sessionId, homeProcessUrl),
+        (target) => leaveSingleGroup(target, sessionId, homeProcessUrl, signal),
         {
           stepDelayMs: STEP_DELAY_MS,
           maxConsecutiveFailures: MAX_CONSECUTIVE_FAILURES,
           isAbortedFn: () => _aborted,
+          signal,
           shouldSkipItemFn: (target) => target.row.dataset.sbtLeft === '1',
           onItemOutcome: (target, res) => {
             if (res && res.ok) {
@@ -555,8 +568,9 @@
       failedCount = outcome.failed;
       lastError = outcome.lastError;
     } finally {
+      _batchAbortController = null;
       if (_state) {
-        await SBT_Utils.saveTrackedCollectionState(STORAGE_KEY, _state, STORAGE_MAP_KEY);
+        await SBT_Utils.saveTrackedCollectionState(getGroupsStorageKey(), _state, STORAGE_MAP_KEY);
       }
       _isRunning = false;
       if (_aborted) {
@@ -578,15 +592,28 @@
       const { searchResults, groups } = collectGroups();
       if (!groupsRoot || !searchResults) return;
 
+      const storageKey = getGroupsStorageKey();
       if (!_state) {
-        _state = await SBT_Utils.loadTrackedCollectionState(STORAGE_KEY, STORAGE_MAP_KEY, LEGACY_PREFIX);
+        const candidates = SBT_Utils.getTrackedAccountCandidateKeys(STORAGE_BASE_KEY, LEGACY_PREFIX);
+        _state = await SBT_Utils.loadTrackedCollectionState(
+          storageKey,
+          STORAGE_MAP_KEY,
+          LEGACY_PREFIX,
+          candidates,
+          STORAGE_BASE_KEY
+        );
       }
 
+      const activeGroups = groups.filter((g) => !g.isLeft);
+      const emptyEl = document.getElementById('search_results_empty');
+      const isExplicitlyEmpty = Boolean(emptyEl && emptyEl.style && emptyEl.style.display !== 'none');
+      const canPrune = !hasActiveSearchFilter() && (activeGroups.length > 0 || isExplicitlyEmpty);
+
       await SBT_Utils.syncTrackedCollectionState(
-        STORAGE_KEY,
+        storageKey,
         _state,
-        groups.filter((g) => !g.isLeft).map((g) => g.numericId),
-        { allowPrune: true, mapKey: STORAGE_MAP_KEY }
+        activeGroups.map((g) => g.numericId),
+        { allowPrune: canPrune, prunePinned: canPrune, mapKey: STORAGE_MAP_KEY }
       );
 
       _applyingDom = true;

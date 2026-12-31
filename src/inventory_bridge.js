@@ -118,7 +118,11 @@
         const desc = rgItem.description || rgItem;
         const clean = extractCleanItem(rgItem, desc, rgItem.appid || invAppId, rgItem.contextid || invContextId);
         if (clean) {
-          itemMap.set(makeItemKey(clean), clean);
+          const key = makeItemKey(clean);
+          const existing = itemMap.get(key);
+          if (!existing || (rgItem.description && clean.market_hash_name)) {
+            itemMap.set(key, clean);
+          }
         }
       }
     }

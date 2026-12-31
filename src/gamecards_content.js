@@ -247,11 +247,7 @@
     );
   }
 
-  function chooseBetterPriceData(fresh, fallback) {
-    return SBT_Utils.chooseBetterPriceData(fresh, fallback);
-  }
-
-  async function fetchSingleCardPrice(marketHashName, context) {
+  async function fetchSingleCardPrice(marketHashName, context, skipOrderbook = false) {
     return SBT_Utils.fetchUnifiedMarketPrice({
       appId: 753,
       marketHashName,
@@ -262,12 +258,9 @@
       credentials: 'include',
       rateLimitRetryDelayMs: RATE_LIMIT_RETRY_DELAY_MS,
       retryOrderbook: true,
-      preferListingCounts: true
+      preferListingCounts: true,
+      skipOrderbook
     });
-  }
-
-  function makeCacheKey(card, context) {
-    return SBT_Utils.makeMarketSessionCacheKey(context.country, context.expectedCurrency, 753, card.marketHashName);
   }
 
   function saveCachedPrice(key, data) {
@@ -405,7 +398,7 @@
   function updateCardPriceUI(card, priceData, context) {
     card.priceData = priceData;
     const currency = (priceData && priceData.currency) || context.expectedCurrency;
-    const lowestCents = (priceData && (priceData.lowestSellCents ?? priceData.lowestPriceCents)) || 0;
+    const lowestCents = (priceData && priceData.lowestSellCents) || 0;
     const formatted = (priceData && priceData.status === 'ok' && lowestCents > 0)
       ? SBT_Utils.formatPriceMinorUnits(lowestCents, currency)
       : null;
@@ -421,14 +414,14 @@
 
   function summarizeCardSubset(cardList, context) {
     const priced = cardList.filter((c) => {
-      const cents = c.priceData && (c.priceData.lowestSellCents || c.priceData.lowestPriceCents);
+      const cents = c.priceData && c.priceData.lowestSellCents;
       return c.priceData && c.priceData.status === 'ok' && cents > 0;
     });
     const currencies = new Set(priced.map((c) => c.priceData.currency || context.expectedCurrency));
     const singleCurrency = currencies.size === 1;
     const currencyCode = singleCurrency ? (priced[0].priceData.currency || context.expectedCurrency) : context.expectedCurrency;
     const totalCents = singleCurrency
-      ? priced.reduce((sum, c) => sum + (c.priceData.lowestSellCents || c.priceData.lowestPriceCents || 0), 0)
+      ? priced.reduce((sum, c) => sum + (c.priceData.lowestSellCents || 0), 0)
       : 0;
 
     return {
@@ -513,7 +506,7 @@
     });
     updateSummaryUI(cards, true, 0, context);
 
-    const keys = cards.map((c) => makeCacheKey(c, context));
+    const keys = cards.map((c) => SBT_Utils.makeMarketSessionCacheKey(context.country, context.expectedCurrency, 753, c.marketHashName));
     const cachedMap = forceRefresh ? {} : await SBT_Utils.getMarketSessionCache(keys);
     if (runId !== _activeRunId) return;
 
@@ -540,15 +533,20 @@
     toFetch.sort((a, b) => Number(Boolean(b.card.isMissing)) - Number(Boolean(a.card.isMissing)));
 
     updateSummaryUI(cards, toFetch.length > 0, processedCount, context);
+    let orderbookBlocked = false;
 
     for (let i = 0; i < toFetch.length; i++) {
       if (runId !== _activeRunId) return;
       const { card, key, fallbackData } = toFetch[i];
 
-      const priceData = await fetchSingleCardPrice(card.marketHashName, context);
+      const priceData = await fetchSingleCardPrice(card.marketHashName, context, orderbookBlocked);
       if (runId !== _activeRunId) return;
 
-      const finalData = chooseBetterPriceData(priceData, fallbackData);
+      if (priceData && priceData.orderbookRateLimited) {
+        orderbookBlocked = true;
+      }
+
+      const finalData = SBT_Utils.chooseBetterPriceData(priceData, fallbackData);
       updateCardPriceUI(card, finalData, context);
       processedCount++;
 

@@ -28,7 +28,6 @@
   let _activeRunId = 0;
   let _activeRunAbort = null;
   let _activeRunSignature = null;
-  let _isFetching = false;
   let _lastPathname = '';
   let _debounceTimer = null;
   let _barDismissed = false;
@@ -88,8 +87,31 @@
     return { cents: 0, currency: 0 };
   }
 
+  const NON_BADGE_HASH_RE = /^\d+-:[^/]+:(?:\s*\(Emoticon\))?$/i;
+  const NON_BADGE_SUFFIX_RE = /\((?:Profile\s+Background|Mini-Profile\s+Background|Emoticon|Animated\s+Avatar|Avatar\s+Frame|Chat\s+Sticker|Sticker|Chat\s+Effect)\)\s*$/i;
+  const NON_BADGE_ROW_TYPE_RE = /(?:profile\s+background|mini-profile\s+background|fondo\s+de\s+perfil|fondos\s+de\s+perfil|arri[eè]re-plan\s+de\s+profil|profilhintergrund|sfondo\s+del\s+profilo|t[lł]o\s+profilu|plano\s+de\s+fundo|фон\s+профиля|профильный\s+фон|プロフィール背景|个人资料背景|個人檔案背景|프로필\s+배경|emoticon|emoticono|emotic[oó]n|[eé]motic[oô]ne|emotikona|смайлик|絵文字|表情|이모티콘|animated\s+avatar|avatar\s+frame|chat\s+sticker|sticker\b)/i;
+
+  function isNonBadgeCommunityItem(row, marketHashName) {
+    if (marketHashName) {
+      const hash = String(marketHashName);
+      if (NON_BADGE_HASH_RE.test(hash) || NON_BADGE_SUFFIX_RE.test(hash)) {
+        return true;
+      }
+    }
+
+    const nameCol = findNameColumnContainer(row);
+    if (!nameCol) return false;
+    const cellContainer = nameCol.closest('[style*="--grid-column"]');
+    const searchRoot = (cellContainer && cellContainer !== row) ? cellContainer : nameCol;
+    const clone = searchRoot.cloneNode(true);
+    clone.querySelectorAll('a[href*="/market/listings/"], .sbt-mkt-badge, .sbt-mkt-meta').forEach((n) => n.remove());
+    const typeText = (clone.textContent || '').replace(/\s+/g, ' ').trim();
+    return Boolean(typeText && NON_BADGE_ROW_TYPE_RE.test(typeText));
+  }
+
   function extractGameBadgeTarget(row, appId, marketHashName) {
     if (appId !== 753) return null;
+    if (isNonBadgeCommunityItem(row, marketHashName)) return null;
 
     let gameAppId = null;
     const storeLink = row.querySelector('a[href*="store.steampowered.com/app/"], a[href*="/app/"]');
@@ -194,15 +216,6 @@
     };
   }
 
-  function makeCacheKey(item, context) {
-    return SBT_Utils.makeMarketSessionCacheKey(
-      context.country,
-      context.expectedCurrency,
-      item.appId,
-      item.marketHashName
-    );
-  }
-
   function isSellDataComplete(data) {
     if (!data) return false;
     if (data.status === 'no_listings') return true;
@@ -242,9 +255,7 @@
     return (!needsSell || isSellDataComplete(data)) && (!needsBuy || isBuyDataComplete(data));
   }
 
-  function chooseBetterPriceData(fresh, fallback) {
-    return SBT_Utils.chooseBetterPriceData(fresh, fallback, { isFallbackFresh: isFreshWithinWindow });
-  }
+  const FRESH_CACHE_OPTS = { isFallbackFresh: isFreshWithinWindow };
 
   function setMemoryCacheEntry(key, data, expiresAt) {
     if (_memoryCache.size >= MAX_MEMORY_CACHE_ENTRIES && !_memoryCache.has(key)) {
@@ -583,7 +594,13 @@
         return;
       }
 
-      if (priceData && (priceData.status === 'ok' || priceData.status === 'no_listings')) {
+      const hasVerifiedBuyBook = Boolean(
+        priceData
+        && (priceData.source === 'orderbook' || priceData.source === 'listing_page')
+        && (priceData.status === 'ok' || priceData.status === 'no_listings')
+        && typeof priceData.totalBuyOrders === 'number'
+      );
+      if (hasVerifiedBuyBook) {
         metaEl.title = 'No active buy orders found';
         metaEl.appendChild(el('span', 'sbt-mkt-muted', 'No buy orders'));
         return;
@@ -702,7 +719,6 @@
 
   function cancelActiveRun() {
     _activeRunId++;
-    _isFetching = false;
     _activeRunSignature = null;
     if (_activeRunAbort) {
       _activeRunAbort.abort();
@@ -750,7 +766,6 @@
     const abortController = new AbortController();
     _activeRunAbort = abortController;
     _activeRunSignature = signature;
-    _isFetching = true;
     if (forceRefresh) {
       _barDismissed = false;
     }
@@ -763,7 +778,12 @@
       ensureRowMeta(rowEntry, forceRefresh);
       ensureRowBadge(rowEntry, forceRefresh);
 
-      const cacheKey = makeCacheKey(rowEntry, context);
+      const cacheKey = SBT_Utils.makeMarketSessionCacheKey(
+        context.country,
+        context.expectedCurrency,
+        rowEntry.appId,
+        rowEntry.marketHashName
+      );
       let task = taskMap.get(cacheKey);
       if (!task) {
         task = {
@@ -842,7 +862,7 @@
       const memData = forceRefresh ? null : getFreshMemoryEntry(task.cacheKey);
       const rawSession = sessionCachedMap[task.cacheKey] || null;
       const sessionData = rawSession && isFreshWithinWindow(rawSession) ? rawSession : null;
-      const bestCached = chooseBetterPriceData(memData, sessionData);
+      const bestCached = SBT_Utils.chooseBetterPriceData(memData, sessionData, FRESH_CACHE_OPTS);
 
       if (bestCached && isDataCompleteForNeeds(bestCached, task.needsSell, task.needsBuy)) {
         const fetchedAt = Number(bestCached.fetchedAt) || Date.now();
@@ -863,7 +883,6 @@
     }
 
     if (toFetch.length === 0 && badgeToFetch.length === 0) {
-      _isFetching = false;
       updateFloatingBar(allTasks.length, allTasks.length, false, false, oldestFetchedAt);
       return;
     }
@@ -880,6 +899,7 @@
 
     updateFloatingBar(completedTasks, allTasks.length, toFetch.length > 0, false, oldestFetchedAt);
     let hitRateLimit = false;
+    let orderbookBlocked = false;
 
     for (let i = 0; i < toFetch.length; i++) {
       if (runId !== _activeRunId) return;
@@ -896,16 +916,21 @@
         rateLimitRetryDelayMs: RATE_LIMIT_RETRY_DELAY_MS,
         retryOrderbook: true,
         preferListingCounts: task.needsSell,
-        preferBuyCounts: task.needsBuy
+        preferBuyCounts: task.needsBuy,
+        skipOrderbook: orderbookBlocked
       });
 
       if (runId !== _activeRunId) return;
+
+      if (freshData && freshData.orderbookRateLimited) {
+        orderbookBlocked = true;
+      }
 
       const freshWithTs = freshData && (freshData.status === 'ok' || freshData.status === 'no_listings')
         ? { ...freshData, fetchedAt: Date.now() }
         : freshData;
 
-      const finalData = chooseBetterPriceData(freshWithTs, task.fallbackData);
+      const finalData = SBT_Utils.chooseBetterPriceData(freshWithTs, task.fallbackData, FRESH_CACHE_OPTS);
       task.rows.forEach((r) => renderRowMeta(r, finalData, context));
       completedTasks++;
 
@@ -988,7 +1013,6 @@
     if (typeof SBT_Utils.flushMarketSessionCache === 'function') {
       SBT_Utils.flushMarketSessionCache();
     }
-    _isFetching = false;
     updateFloatingBar(completedTasks, allTasks.length, false, hitRateLimit, oldestFetchedAt);
   }
 

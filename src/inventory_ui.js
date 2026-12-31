@@ -238,7 +238,7 @@ const SBT_InventoryUI = (() => {
         : null;
 
       const minBuyerCents = SBT_Fees.getMinBuyerPriceCents(item.publisher_fee, walletInfo);
-      const lowestCents = cached ? (cached.lowestSellCents ?? cached.lowestPriceCents ?? 0) : 0;
+      const lowestCents = cached ? (cached.lowestSellCents ?? 0) : 0;
       const medianCents = cached?.medianPriceCents || 0;
       const rawBuyerPrice = cached
         ? Math.max(minBuyerCents, resolveEffectiveMarketCents(lowestCents, medianCents) || minBuyerCents)
@@ -568,7 +568,7 @@ const SBT_InventoryUI = (() => {
         rowStates.forEach((s) => {
           if (String(s.item.appid) === String(appid) && s.item.market_hash_name === marketHashName) {
             const isValidLookup = priceData.status === 'ok' || priceData.status === 'no_listings';
-            const lowest = isValidLookup ? (priceData.lowestSellCents ?? priceData.lowestPriceCents ?? 0) : 0;
+            const lowest = isValidLookup ? (priceData.lowestSellCents ?? 0) : 0;
             const median = isValidLookup ? (priceData.medianPriceCents || 0) : 0;
             const effective = resolveEffectiveMarketCents(lowest, median);
 

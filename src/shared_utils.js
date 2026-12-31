@@ -201,15 +201,19 @@ const SBT_Utils = (() => {
     // Prefix / unambiguous currency symbols first (US$ must precede S$)
     const symbolChecks = [
       ['Mex$', 19], ['CDN$', 20], ['CA$', 20], ['ARS$', 34], ['CLP$', 25],
-      ['COP$', 27], ['UYU$', 41], ['NZ$', 22], ['HK$', 29], ['NT$', 30],
-      ['CN\u00A5', 23], ['US$', 1], ['A$', 21], ['AU$', 21], ['S$', 13],
-      ['R$', 7], ['\u20AC', 3], ['\u00A3', 2], ['\u20BD', 5], ['z\u0142', 6],
-      ['\u00A5', 8], ['\u20B1', 12], ['\u0E3F', 14], ['\u20AB', 15],
-      ['\u20A9', 16], ['\u20B4', 18], ['\u20B9', 24], ['\u20AA', 35],
-      ['\u20A1', 40], ['$', 1]
+      ['COP$', 27], ['COL$', 27], ['UYU$', 41], ['NZ$', 22], ['HK$', 29],
+      ['NT$', 30], ['CN\u00A5', 23], ['US$', 1], ['A$', 21], ['AU$', 21],
+      ['S$', 13], ['S/.', 26], ['R$', 7], ['\u20AC', 3], ['\u00A3', 2],
+      ['\u20BD', 5], ['z\u0142', 6], ['\u00A5', 8], ['\u20B1', 12],
+      ['\u0E3F', 14], ['\u20AB', 15], ['\u20A9', 16], ['\u20B4', 18],
+      ['\u20B9', 24], ['\u20AA', 35], ['\u20A1', 40], ['$', 1]
     ];
     for (const [symbol, code] of symbolChecks) {
       if (text.includes(symbol)) return code;
+    }
+
+    if (/(?:^|[^A-Za-z])S\/(?=\s*\d|$)/.test(text)) {
+      return 26;
     }
 
     // Alphabetic currency codes require digits nearby and word boundaries to avoid prose false positives (e.g. "DRM", "Free")
@@ -891,7 +895,7 @@ const SBT_Utils = (() => {
   function scoreMarketPriceCompleteness(data) {
     if (!data || (data.status !== 'ok' && data.status !== 'no_listings')) return -1;
     let score = 0;
-    if (data.status === 'ok' && (data.lowestSellCents > 0 || data.lowestPriceCents > 0)) score += 1;
+    if (data.status === 'ok' && data.lowestSellCents > 0) score += 1;
     if (typeof data.qtyAtLowest === 'number' && data.qtyAtLowest > 0) score += 1;
     if (typeof data.totalListings === 'number' && data.totalListings > 0) score += 1;
     if (data.highestBuyCents > 0) score += 1;
@@ -935,6 +939,15 @@ const SBT_Utils = (() => {
     if (!baseResult || !listingResult || (listingResult.status !== 'ok' && listingResult.status !== 'no_listings')) {
       return baseResult;
     }
+    const upgradedStatus = (baseResult.status === 'no_listings' && listingResult.status === 'ok')
+      ? 'ok'
+      : baseResult.status;
+    const mergedLowest = baseResult.lowestSellCents > 0
+      ? baseResult.lowestSellCents
+      : (listingResult.lowestSellCents || 0);
+    const mergedMedian = baseResult.medianPriceCents > 0
+      ? baseResult.medianPriceCents
+      : (listingResult.medianPriceCents || 0);
     const mergedQty = (typeof baseResult.qtyAtLowest === 'number' && baseResult.qtyAtLowest > 0)
       ? baseResult.qtyAtLowest
       : listingResult.qtyAtLowest;
@@ -950,13 +963,21 @@ const SBT_Utils = (() => {
     const mergedTotalBuy = (typeof baseResult.totalBuyOrders === 'number' && baseResult.totalBuyOrders >= 0)
       ? baseResult.totalBuyOrders
       : listingResult.totalBuyOrders;
+    const upgradedSource = (baseResult.source === 'priceoverview' && listingResult.source === 'listing_page')
+      ? 'listing_page'
+      : baseResult.source;
+
     return {
       ...baseResult,
+      status: upgradedStatus,
+      lowestSellCents: mergedLowest,
+      medianPriceCents: mergedMedian,
       qtyAtLowest: mergedQty,
       totalListings: mergedTotal,
       highestBuyCents: mergedBuy,
       qtyAtHighestBuy: mergedQtyBuy ?? null,
-      totalBuyOrders: mergedTotalBuy ?? null
+      totalBuyOrders: mergedTotalBuy ?? null,
+      source: upgradedSource
     };
   }
 
@@ -971,13 +992,21 @@ const SBT_Utils = (() => {
     credentials,
     preferBuyCounts = false
   ) {
-    const needsSellCounts = requireAllCounts
+    const isOk = baseResult.status === 'ok';
+    const needsBuyForNoListings = baseResult.status === 'no_listings'
+      && preferBuyCounts
+      && baseResult.highestBuyCents <= 0
+      && baseResult.totalBuyOrders == null;
+    if (!isOk && !needsBuyForNoListings) {
+      return baseResult;
+    }
+    const needsSellCounts = isOk && (requireAllCounts
       ? (baseResult.qtyAtLowest == null || baseResult.totalListings == null)
-      : (baseResult.qtyAtLowest == null && baseResult.totalListings == null);
+      : (baseResult.qtyAtLowest == null && baseResult.totalListings == null));
     const needsBuyCounts = Boolean(
       preferBuyCounts && (baseResult.qtyAtHighestBuy == null || baseResult.totalBuyOrders == null)
     );
-    if (baseResult.status !== 'ok' || (!needsSellCounts && !needsBuyCounts)) {
+    if (!needsSellCounts && !needsBuyCounts) {
       return baseResult;
     }
     const listing = await fetchListingPriceFallback(
@@ -988,6 +1017,9 @@ const SBT_Utils = (() => {
       expectedCurrency,
       credentials
     );
+    if (listing.rateLimited) {
+      return baseResult;
+    }
     return listing.result ? mergeListingCounts(baseResult, listing.result) : baseResult;
   }
 
@@ -1002,65 +1034,70 @@ const SBT_Utils = (() => {
     rateLimitRetryDelayMs = 2500,
     retryOrderbook = false,
     preferListingCounts = false,
-    preferBuyCounts = false
+    preferBuyCounts = false,
+    skipOrderbook = false
   }) {
     let backupOrderbook = null;
-    let ob = await fetchMarketOrderbook(appId, marketHashName, expectedCurrency, credentials);
+    let ob = { rateLimited: Boolean(skipOrderbook), rawCurrency: 0, result: null };
 
-    if (ob.rateLimited) {
-      if (rateLimitRetryDelayMs > 0) {
-        await delay(rateLimitRetryDelayMs);
+    if (!skipOrderbook) {
+      ob = await fetchMarketOrderbook(appId, marketHashName, expectedCurrency, credentials);
+
+      if (ob.rateLimited) {
+        if (rateLimitRetryDelayMs > 0) {
+          await delay(rateLimitRetryDelayMs);
+          const obRetry = await fetchMarketOrderbook(appId, marketHashName, expectedCurrency, credentials);
+          if (!obRetry.rateLimited && obRetry.result) {
+            ob = obRetry;
+          }
+        }
+        if (ob.rateLimited) {
+          const poAfter429 = await fetchPriceOverview(appId, marketHashName, country, expectedCurrency, credentials);
+          if (poAfter429.result) {
+            return { ...poAfter429.result, orderbookRateLimited: true };
+          }
+          return {
+            status: 'rate_limited',
+            lowestSellCents: 0,
+            medianPriceCents: 0,
+            highestBuyCents: 0,
+            currency: expectedCurrency,
+            source: 'rate_limited',
+            orderbookRateLimited: true
+          };
+        }
+      } else if (!ob.result && retryOrderbook) {
+        await delay(500);
         const obRetry = await fetchMarketOrderbook(appId, marketHashName, expectedCurrency, credentials);
         if (!obRetry.rateLimited && obRetry.result) {
           ob = obRetry;
         }
       }
-      if (ob.rateLimited) {
-        const poAfter429 = await fetchPriceOverview(appId, marketHashName, country, expectedCurrency, credentials);
-        if (poAfter429.result) {
-          return { ...poAfter429.result, orderbookRateLimited: true };
-        }
-        return {
-          status: 'rate_limited',
-          lowestSellCents: 0,
-          medianPriceCents: 0,
-          highestBuyCents: 0,
-          currency: expectedCurrency,
-          source: 'rate_limited',
-          orderbookRateLimited: true
-        };
-      }
-    } else if (!ob.result && retryOrderbook) {
-      await delay(500);
-      const obRetry = await fetchMarketOrderbook(appId, marketHashName, expectedCurrency, credentials);
-      if (!obRetry.rateLimited && obRetry.result) {
-        ob = obRetry;
-      }
-    }
 
-    if (ob.result) {
-      const currencyMismatchLoggedOut = !loggedIn
-        && expectedCurrency
-        && ob.rawCurrency
-        && ob.rawCurrency !== expectedCurrency;
+      if (ob.result) {
+        const currencyMismatchLoggedOut = !loggedIn
+          && expectedCurrency
+          && ob.rawCurrency
+          && ob.rawCurrency !== expectedCurrency;
 
-      if (!currencyMismatchLoggedOut) {
-        if (preferListingCounts || preferBuyCounts) {
-          return await maybeEnrichWithListing(
-            ob.result,
-            false,
-            appId,
-            marketHashName,
-            country,
-            language,
-            expectedCurrency,
-            credentials,
-            preferBuyCounts
-          );
+        if (!currencyMismatchLoggedOut) {
+          if (preferListingCounts || preferBuyCounts) {
+            return await maybeEnrichWithListing(
+              ob.result,
+              false,
+              appId,
+              marketHashName,
+              country,
+              language,
+              expectedCurrency,
+              credentials,
+              preferBuyCounts
+            );
+          }
+          return ob.result;
         }
-        return ob.result;
+        backupOrderbook = ob.result;
       }
-      backupOrderbook = ob.result;
     }
 
     const po = await fetchPriceOverview(appId, marketHashName, country, expectedCurrency, credentials);
@@ -1071,12 +1108,13 @@ const SBT_Utils = (() => {
         medianPriceCents: 0,
         highestBuyCents: 0,
         currency: expectedCurrency,
-        source: 'rate_limited'
+        source: 'rate_limited',
+        orderbookRateLimited: Boolean(skipOrderbook)
       };
     }
     if (po.result && (po.result.status === 'no_listings' || po.result.lowestSellCents > 0 || po.result.medianPriceCents > 0)) {
       if (preferListingCounts || preferBuyCounts) {
-        return await maybeEnrichWithListing(
+        const enriched = await maybeEnrichWithListing(
           po.result,
           true,
           appId,
@@ -1087,8 +1125,9 @@ const SBT_Utils = (() => {
           credentials,
           preferBuyCounts
         );
+        return skipOrderbook ? { ...enriched, orderbookRateLimited: true } : enriched;
       }
-      return po.result;
+      return skipOrderbook ? { ...po.result, orderbookRateLimited: true } : po.result;
     }
 
     const listing = await fetchListingPriceFallback(
@@ -1106,11 +1145,12 @@ const SBT_Utils = (() => {
         medianPriceCents: 0,
         highestBuyCents: 0,
         currency: expectedCurrency,
-        source: 'rate_limited'
+        source: 'rate_limited',
+        orderbookRateLimited: Boolean(skipOrderbook)
       };
     }
     if (listing.result) {
-      return listing.result;
+      return skipOrderbook ? { ...listing.result, orderbookRateLimited: true } : listing.result;
     }
 
     return backupOrderbook || {
@@ -1119,7 +1159,8 @@ const SBT_Utils = (() => {
       medianPriceCents: 0,
       highestBuyCents: 0,
       currency: expectedCurrency,
-      source: 'error'
+      source: 'error',
+      orderbookRateLimited: Boolean(skipOrderbook)
     };
   }
 
@@ -1187,7 +1228,49 @@ const SBT_Utils = (() => {
     return valid[0];
   }
 
-  async function loadTrackedCollectionState(storageKey, mapKey = 'knownItems', legacyPrefix = '') {
+  function getAccountStorageScope() {
+    const info = getOwnProfileIdsFromDom();
+    if (info.ownSteamId) return info.ownSteamId;
+
+    const accountMatch = getScriptTextMatch(/\bg_AccountID\s*=\s*(\d+)\b/);
+    if (accountMatch && accountMatch[1] && Number(accountMatch[1]) > 0) {
+      try {
+        return (BigInt('76561197960265728') + BigInt(accountMatch[1])).toString();
+      } catch (e) { /* fall through */ }
+    }
+
+    if (info.ownVanity) return 'id_' + info.ownVanity.toLowerCase();
+
+    if (typeof window !== 'undefined' && window.location) {
+      const path = window.location.pathname || '';
+      const profMatch = path.match(/\/profiles\/(\d+)/i);
+      if (profMatch && profMatch[1]) return profMatch[1];
+      const idMatch = path.match(/\/id\/([^/?#]+)/i);
+      if (idMatch && idMatch[1]) return 'id_' + idMatch[1].toLowerCase();
+    }
+    return 'default';
+  }
+
+  function getTrackedAccountCandidateKeys(baseKey, legacyPrefix) {
+    const keys = new Set();
+    if (baseKey) keys.add(baseKey);
+    if (legacyPrefix) {
+      const info = getOwnProfileIdsFromDom();
+      const scope = getAccountStorageScope();
+      if (scope) keys.add(legacyPrefix + scope);
+      if (info.ownSteamId) keys.add(legacyPrefix + info.ownSteamId);
+      if (info.ownVanity) {
+        keys.add(legacyPrefix + info.ownVanity);
+        keys.add(legacyPrefix + info.ownVanity.toLowerCase());
+        keys.add(legacyPrefix + 'id_' + info.ownVanity.toLowerCase());
+      }
+      keys.add(legacyPrefix + 'my');
+      keys.add(legacyPrefix + 'default');
+    }
+    return Array.from(keys);
+  }
+
+  async function loadTrackedCollectionState(storageKey, mapKey = 'knownItems', legacyPrefix = '', candidateKeys = null, unscopedBaseKey = '') {
     let raw = null;
     let migratedFromLegacy = false;
 
@@ -1196,16 +1279,29 @@ const SBT_Utils = (() => {
         const res = await browser.storage.local.get(storageKey);
         raw = res && res[storageKey] ? res[storageKey] : null;
 
-        if (!isMeaningfulTrackedRecord(raw, mapKey) && legacyPrefix) {
-          const allStored = await browser.storage.local.get(null).catch(() => null);
-          if (allStored && typeof allStored === 'object') {
-            const matches = Object.keys(allStored)
-              .filter((k) => k.startsWith(legacyPrefix))
-              .map((k) => allStored[k]);
-            const bestLegacy = pickMostPinnedRecord(matches, mapKey);
-            if (bestLegacy) {
-              raw = bestLegacy;
-              migratedFromLegacy = true;
+        if (!isMeaningfulTrackedRecord(raw, mapKey) && (legacyPrefix || (Array.isArray(candidateKeys) && candidateKeys.length > 0))) {
+          const keysToFetch = new Set(Array.isArray(candidateKeys) ? candidateKeys : []);
+          if (legacyPrefix && typeof browser.storage.local.getKeys === 'function') {
+            const allKeys = await browser.storage.local.getKeys().catch(() => null);
+            if (Array.isArray(allKeys)) {
+              for (const k of allKeys) {
+                if (typeof k === 'string' && k.startsWith(legacyPrefix)) {
+                  keysToFetch.add(k);
+                }
+              }
+            }
+          }
+          keysToFetch.delete(storageKey);
+
+          if (keysToFetch.size > 0) {
+            const storedCandidates = await browser.storage.local.get(Array.from(keysToFetch)).catch(() => null);
+            if (storedCandidates && typeof storedCandidates === 'object') {
+              const matches = Object.values(storedCandidates);
+              const bestLegacy = pickMostPinnedRecord(matches, mapKey);
+              if (bestLegacy) {
+                raw = bestLegacy;
+                migratedFromLegacy = true;
+              }
             }
           }
         }
@@ -1226,8 +1322,25 @@ const SBT_Utils = (() => {
       pinnedSet: new Set(pinnedIds),
       initializedAt: raw && Number.isFinite(raw.initializedAt) ? raw.initializedAt : 0,
       knownItems,
-      hadStoredData: isMeaningfulTrackedRecord(raw, mapKey)
+      hadStoredData: isMeaningfulTrackedRecord(raw, mapKey),
+      migratedUnscopedV2: Boolean(raw && raw.migratedUnscopedV2)
     };
+
+    if (!state.migratedUnscopedV2 && unscopedBaseKey && unscopedBaseKey !== storageKey) {
+      try {
+        if (typeof browser !== 'undefined' && browser.storage && browser.storage.local) {
+          const baseRes = await browser.storage.local.get(unscopedBaseKey);
+          const baseRec = baseRes && baseRes[unscopedBaseKey];
+          if (baseRec && Array.isArray(baseRec.pinnedIds)) {
+            for (const id of baseRec.pinnedIds) {
+              if (id) state.pinnedSet.add(String(id));
+            }
+          }
+        }
+      } catch (e) { /* ignore */ }
+      state.migratedUnscopedV2 = true;
+      migratedFromLegacy = true;
+    }
 
     if (migratedFromLegacy) {
       await saveTrackedCollectionState(storageKey, state, mapKey);
@@ -1244,6 +1357,7 @@ const SBT_Utils = (() => {
       sortMode: state.sortMode,
       pinnedIds: Array.from(state.pinnedSet),
       initializedAt: state.initializedAt,
+      migratedUnscopedV2: Boolean(state.migratedUnscopedV2),
       [mapKey]: state.knownItems
     };
 
@@ -1274,6 +1388,13 @@ const SBT_Utils = (() => {
       for (const id of idSet) {
         state.knownItems[id] = { firstSeenAt: now, isBaseline: true };
       }
+      if (allowPrune && opts.prunePinned) {
+        for (const pinnedId of Array.from(state.pinnedSet)) {
+          if (!idSet.has(pinnedId)) {
+            state.pinnedSet.delete(pinnedId);
+          }
+        }
+      }
       dirty = true;
     } else {
       if (allowPrune) {
@@ -1281,6 +1402,14 @@ const SBT_Utils = (() => {
           if (!idSet.has(existingId)) {
             delete state.knownItems[existingId];
             dirty = true;
+          }
+        }
+        if (opts.prunePinned) {
+          for (const pinnedId of Array.from(state.pinnedSet)) {
+            if (!idSet.has(pinnedId)) {
+              state.pinnedSet.delete(pinnedId);
+              dirty = true;
+            }
           }
         }
       }
@@ -1523,8 +1652,13 @@ const SBT_Utils = (() => {
   async function postFormWithRateLimitRetry(url, bodyString, parseOkResponseFn, opts = {}) {
     const rateLimitDelayMs = opts.rateLimitDelayMs || 2500;
     const isAbortedFn = opts.isAbortedFn || (() => false);
+    const signal = opts.signal || null;
 
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (isAbortedFn() || (signal && signal.aborted)) {
+        return { ok: false, aborted: true, reason: 'Stopped' };
+      }
+
       let res;
       try {
         res = await fetch(url, {
@@ -1534,15 +1668,25 @@ const SBT_Utils = (() => {
             'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
             'X-Requested-With': 'XMLHttpRequest'
           },
-          body: bodyString
+          body: bodyString,
+          signal: signal || undefined
         });
       } catch (err) {
+        if (err && err.name === 'AbortError') {
+          return { ok: false, aborted: true, reason: 'Stopped' };
+        }
         return { ok: false, reason: 'Network error' };
       }
 
       if (res.status === 429) {
-        if (attempt === 0 && !isAbortedFn()) {
-          await delay(rateLimitDelayMs);
+        if (attempt === 0 && !isAbortedFn() && !(signal && signal.aborted)) {
+          try {
+            await delay(rateLimitDelayMs, signal);
+          } catch (err) {
+            if (err && err.name === 'AbortError') {
+              return { ok: false, aborted: true, reason: 'Stopped' };
+            }
+          }
           continue;
         }
         return { ok: false, reason: 'Rate limited (429)' };
@@ -1568,6 +1712,7 @@ const SBT_Utils = (() => {
     const stepDelayMs = opts.stepDelayMs || 450;
     const maxConsecutiveFailures = opts.maxConsecutiveFailures || 3;
     const isAbortedFn = opts.isAbortedFn || (() => false);
+    const signal = opts.signal || null;
     const shouldSkipItemFn = opts.shouldSkipItemFn || (() => false);
     const onItemOutcome = opts.onItemOutcome || (() => {});
     const onStepTick = opts.onStepTick || (() => {});
@@ -1578,11 +1723,14 @@ const SBT_Utils = (() => {
     let lastError = '';
 
     for (let i = 0; i < targets.length; i++) {
-      if (isAbortedFn()) break;
+      if (isAbortedFn() || (signal && signal.aborted)) break;
       const target = targets[i];
       if (!target || shouldSkipItemFn(target)) continue;
 
       const res = await processItemFn(target);
+      if ((res && res.aborted) || isAbortedFn() || (signal && signal.aborted)) {
+        break;
+      }
       if (res && res.ok) {
         succeeded++;
         consecutiveFailures = 0;
@@ -1600,8 +1748,12 @@ const SBT_Utils = (() => {
       onItemOutcome(target, res);
       onStepTick();
 
-      if (!isAbortedFn() && i < targets.length - 1) {
-        await delay(stepDelayMs);
+      if (!isAbortedFn() && !(signal && signal.aborted) && i < targets.length - 1) {
+        try {
+          await delay(stepDelayMs, signal);
+        } catch (err) {
+          if (err && err.name === 'AbortError') break;
+        }
       }
     }
 
@@ -1624,6 +1776,8 @@ const SBT_Utils = (() => {
     getScriptTextMatch,
     parseSteamSessionId,
     formatShortDate,
+    getAccountStorageScope,
+    getTrackedAccountCandidateKeys,
     loadTrackedCollectionState,
     saveTrackedCollectionState,
     syncTrackedCollectionState,

@@ -18,10 +18,36 @@ const SBT_PriceFetcher = (() => {
   const ORDERBOOK_DELAY_MS = 1200;
   const FALLBACK_DELAY_MS = 4000;
   const CACHE_TTL_OK_MS = 10 * 60 * 1000;
+  const CACHE_TTL_EMPTY_MS = 5 * 60 * 1000;
   const CACHE_TTL_PARTIAL_MS = 60 * 1000;
 
   function makeItemKey(appid, marketHashName, currency = 3, country = 'ES') {
     return [appid, currency, country, marketHashName].join('_');
+  }
+
+  function getValidMemoryCache(key) {
+    const entry = _cache.get(key);
+    if (!entry) return null;
+    if (!entry.expiresAt || Date.now() >= entry.expiresAt) {
+      _cache.delete(key);
+      return null;
+    }
+    return entry.data;
+  }
+
+  function setValidMemoryCache(key, data, ttlMs) {
+    _cache.set(key, { data, expiresAt: Date.now() + ttlMs });
+  }
+
+  function getCacheTtlForResult(result) {
+    if (!result) return 0;
+    if (result.status === 'no_listings') return CACHE_TTL_EMPTY_MS;
+    if (result.status === 'ok') {
+      return (result.source === 'orderbook' || result.source === 'listing_page')
+        ? CACHE_TTL_OK_MS
+        : CACHE_TTL_PARTIAL_MS;
+    }
+    return 0;
   }
 
   function normalizeResult(rawResult, fallbackCurrency = 3) {
@@ -39,7 +65,7 @@ const SBT_PriceFetcher = (() => {
       };
     }
 
-    const lowest = rawResult.lowestSellCents ?? rawResult.lowestPriceCents ?? 0;
+    const lowest = rawResult.lowestSellCents ?? 0;
     const median = rawResult.medianPriceCents ?? 0;
 
     return {
@@ -60,9 +86,10 @@ const SBT_PriceFetcher = (() => {
     const sessionKey = SBT_Utils.makeMarketSessionCacheKey(task.country, task.currency, task.appid, task.marketHashName);
     const cachedMap = await SBT_Utils.getMarketSessionCache([sessionKey]);
     const sessionHit = cachedMap[sessionKey];
-    if (sessionHit && sessionHit.status === 'ok') {
+    if (sessionHit && (sessionHit.status === 'ok' || sessionHit.status === 'no_listings')) {
       const normalized = normalizeResult(sessionHit, task.currency);
-      _cache.set(task.key, normalized);
+      const ttlMs = getCacheTtlForResult(normalized) || CACHE_TTL_PARTIAL_MS;
+      setValidMemoryCache(task.key, normalized, ttlMs);
       return { result: normalized, fromCache: true };
     }
 
@@ -82,12 +109,10 @@ const SBT_PriceFetcher = (() => {
     });
 
     const normalized = normalizeResult(rawResult, task.currency);
-    if (normalized.status === 'ok') {
+    const ttlMs = getCacheTtlForResult(normalized);
+    if (ttlMs > 0) {
       normalized.fetchedAt = Date.now();
-      _cache.set(task.key, normalized);
-      const ttlMs = (normalized.source === 'orderbook' || normalized.source === 'listing_page')
-        ? CACHE_TTL_OK_MS
-        : CACHE_TTL_PARTIAL_MS;
+      setValidMemoryCache(task.key, normalized, ttlMs);
       SBT_Utils.saveMarketSessionCache(sessionKey, normalized, ttlMs);
     }
     return { result: normalized, fromCache: false };
@@ -95,8 +120,9 @@ const SBT_PriceFetcher = (() => {
 
   async function fetchPrice(appid, marketHashName, currency = 3, country = 'ES', language = 'english') {
     const key = makeItemKey(appid, marketHashName, currency, country);
-    if (_cache.has(key)) {
-      return _cache.get(key);
+    const memHit = getValidMemoryCache(key);
+    if (memHit) {
+      return memHit;
     }
 
     const epoch = _queueEpoch;
@@ -125,8 +151,9 @@ const SBT_PriceFetcher = (() => {
           continue;
         }
 
-        if (_cache.has(task.key)) {
-          notifyListeners(task.key, task.epoch, _cache.get(task.key));
+        const memHit = getValidMemoryCache(task.key);
+        if (memHit) {
+          notifyListeners(task.key, task.epoch, memHit);
           continue;
         }
 
@@ -183,7 +210,7 @@ const SBT_PriceFetcher = (() => {
   }
 
   function getCachedPrice(appid, marketHashName, currency = 3, country = 'ES') {
-    return _cache.get(makeItemKey(appid, marketHashName, currency, country)) || null;
+    return getValidMemoryCache(makeItemKey(appid, marketHashName, currency, country));
   }
 
   function abortFetching() {

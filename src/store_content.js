@@ -149,7 +149,6 @@
 
     actions.append(cancelBtn, syncBtn);
     modal.appendChild(actions);
-    overlay.appendChild(modal);
     document.body.appendChild(overlay);
     input.focus();
   }
@@ -191,8 +190,8 @@
     linkDriveBtn.type = 'button';
     linkDriveBtn.title = isDriveActive ? 'Sync shared Drive .ods file' : 'Link shared Drive .ods file';
     linkDriveBtn.addEventListener('click', async () => {
-      const stored = await browser.storage.local.get(['sbt_drive_url']);
-      const savedUrl = stored.sbt_drive_url || '';
+      const stored = await browser.storage.local.get(['sbt_drive_url', 'sbt_onedrive_url']);
+      const savedUrl = stored.sbt_drive_url || stored.sbt_onedrive_url || '';
       openDriveLinkModal(savedUrl, async () => {
         const updatedOds = await browser.runtime.sendMessage({ action: 'SBT_CHECK_ODS_GAME', rawTitle }).catch(() => null);
         onOdsUpdated(updatedOds || { loaded: false, owned: false });

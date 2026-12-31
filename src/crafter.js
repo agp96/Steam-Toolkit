@@ -12,6 +12,56 @@ const SBT_Crafter = (() => {
   const DEFAULT_DELAY = 1500; // 1.5 seconds between crafts
   let _abortController = null;
   let _isCrafting = false;
+  let _resolvedBaseUrl = null;
+
+  async function resolveOwnProfileBaseUrl() {
+    if (_resolvedBaseUrl) return _resolvedBaseUrl;
+
+    const ids = SBT_Utils.getOwnProfileIdsFromDom();
+    if (ids.ownAvatarHref) {
+      try {
+        const parsed = new URL(ids.ownAvatarHref, window.location.origin);
+        const cleaned = parsed.origin + parsed.pathname.replace(/\/+$/, '');
+        if (/\/(?:id|profiles)\/[^/]+$/i.test(cleaned)) {
+          _resolvedBaseUrl = cleaned;
+          return _resolvedBaseUrl;
+        }
+      } catch (e) { /* fall through */ }
+    }
+    if (ids.ownSteamId) {
+      _resolvedBaseUrl = window.location.origin + '/profiles/' + ids.ownSteamId;
+      return _resolvedBaseUrl;
+    }
+    if (ids.ownVanity) {
+      _resolvedBaseUrl = window.location.origin + '/id/' + encodeURIComponent(ids.ownVanity);
+      return _resolvedBaseUrl;
+    }
+
+    const scriptProfile = SBT_Utils.getScriptTextMatch(/g_rgProfileData\s*=\s*\{[^}]*"url"\s*:\s*"([^"]+)"/);
+    if (scriptProfile && scriptProfile[1]) {
+      const cleaned = scriptProfile[1].replace(/\\\//g, '/').replace(/\/+$/, '');
+      if (/\/(?:id|profiles)\/[^/]+$/i.test(cleaned)) {
+        _resolvedBaseUrl = cleaned;
+        return _resolvedBaseUrl;
+      }
+    }
+
+    try {
+      const resp = await fetch('https://steamcommunity.com/my/badges', {
+        method: 'GET',
+        credentials: 'include'
+      });
+      if (resp && resp.url) {
+        const finalUrl = resp.url.replace(/\/badges(?:\/.*)?(?:\?.*)?$/i, '').replace(/\/+$/, '');
+        if (/\/(?:id|profiles)\/[^/]+$/i.test(finalUrl)) {
+          _resolvedBaseUrl = finalUrl;
+          return _resolvedBaseUrl;
+        }
+      }
+    } catch (e) { /* fall through */ }
+
+    return 'https://steamcommunity.com/my';
+  }
 
   /**
    * Crafts a single badge by sending a POST request to Steam's internal endpoint.
@@ -32,7 +82,7 @@ const SBT_Crafter = (() => {
     }
 
     const baseUrl = userId.type === 'my'
-      ? 'https://steamcommunity.com/my'
+      ? await resolveOwnProfileBaseUrl()
       : userId.type === 'steamid64'
         ? 'https://steamcommunity.com/profiles/' + userId.id
         : 'https://steamcommunity.com/id/' + userId.id;

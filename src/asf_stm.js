@@ -18,6 +18,8 @@ const SBT_ASF = (() => {
   let _resultsBoxEl = null;
   let _isScanningBots = false;
   let _abortScan = false;
+  let _scanToken = 0;
+  const _failedBotsThisSession = new Set();
 
   function buildAsfRow(badges) {
     const container = el('div', 'sbt-asf-container');
@@ -37,6 +39,7 @@ const SBT_ASF = (() => {
     _resultsBoxEl = resultsBox;
 
     select.addEventListener('change', async () => {
+      _scanToken++;
       const appId = select.value;
       if (!appId) {
         resultsBox.textContent = '';
@@ -46,6 +49,7 @@ const SBT_ASF = (() => {
       const storedIndex = await browser.storage.local.get('sbt_bot_cards_index');
       const botIndex = storedIndex.sbt_bot_cards_index || { scannedBots: {}, byAppId: {} };
       const cachedMatches = botIndex.byAppId[appId] || [];
+      if (select.value !== appId) return;
       if (cachedMatches.length > 0) {
         renderBotMatches(resultsBox, {
           success: true,
@@ -74,6 +78,7 @@ const SBT_ASF = (() => {
         return;
       }
 
+      const scanToken = ++_scanToken;
       _isScanningBots = true;
       _abortScan = false;
       scanBtn.textContent = '⏹ Stop Scanning (0/5)';
@@ -88,7 +93,9 @@ const SBT_ASF = (() => {
       _abortScan = false;
       scanBtn.textContent = '🤖 Search / Scan +5 Bots';
 
-      renderBotMatches(resultsBox, res);
+      if (scanToken === _scanToken && select.value === appId) {
+        renderBotMatches(resultsBox, res);
+      }
     });
     row.appendChild(scanBtn);
 
@@ -248,7 +255,7 @@ const SBT_ASF = (() => {
     for (const bot of botsList) {
       const steamId = String(bot.SteamID || '');
       const scannedAt = botIndex.scannedBots[steamId] || 0;
-      if (!/^\d+$/.test(steamId) || (scannedAt > 0 && now - scannedAt < BOT_CACHE_TTL_MS)) {
+      if (!/^\d+$/.test(steamId) || _failedBotsThisSession.has(steamId) || (scannedAt > 0 && now - scannedAt < BOT_CACHE_TTL_MS)) {
         continue;
       }
       botsToScan.push(bot);
@@ -278,6 +285,11 @@ const SBT_ASF = (() => {
           continue;
         }
 
+        if (invResult.status === 'error') {
+          _failedBotsThisSession.add(steamId);
+          continue;
+        }
+
         if (invResult.status === 'ok') {
           removeBotFromIndex(botIndex, steamId);
 
@@ -296,7 +308,9 @@ const SBT_ASF = (() => {
 
           botIndex.scannedBots[steamId] = Date.now();
         }
-      } catch (e) { /* continue with next bot */ }
+      } catch (e) {
+        _failedBotsThisSession.add(steamId);
+      }
 
       if (i < botsToScan.length - 1 && !_abortScan) {
         await SBT_Utils.delay(BOT_REQUEST_DELAY_MS);
@@ -321,9 +335,12 @@ const SBT_ASF = (() => {
       btn.textContent = '⚙️ Connect ASF';
       btn.title = 'Configure local ArchiSteamFarm IPC connection';
       btn.classList.remove('sbt-btn-active');
-      return;
+      return { configured: false, success: true };
     }
-    const res = await browser.runtime.sendMessage({ action: 'SBT_ASF_TEST_AND_STATUS' });
+    const res = await browser.runtime.sendMessage({ action: 'SBT_ASF_TEST_AND_STATUS' }).catch((err) => ({
+      success: false,
+      error: err && err.message
+    }));
     if (res && res.success) {
       const online = res.botOnline !== false;
       btn.textContent = online ? '🟢 ASF Connected' : '🟡 ASF Bot Offline';
@@ -331,11 +348,13 @@ const SBT_ASF = (() => {
         ? 'Connected to ASF IPC (bot logged on to Steam)'
         : 'ASF IPC reachable, but configured bot is not logged on to Steam';
       btn.classList.add('sbt-btn-active');
-    } else {
-      btn.textContent = '🔴 ASF Offline (Config)';
-      btn.title = (res && res.error) ? ('ASF error: ' + res.error) : 'Could not connect to ASF IPC';
-      btn.classList.remove('sbt-btn-active');
+      return { configured: true, success: true };
     }
+    const errMsg = (res && res.error) ? res.error : 'Could not connect to ASF IPC';
+    btn.textContent = '🔴 ASF Offline (Config)';
+    btn.title = 'ASF error: ' + errMsg;
+    btn.classList.remove('sbt-btn-active');
+    return { configured: true, success: false, error: errMsg };
   }
 
   function renderBotMatches(container, res) {
@@ -404,7 +423,7 @@ const SBT_ASF = (() => {
       title: '⚙️ Configure ArchiSteamFarm (Local)'
     });
     if (!shell) return;
-    const { overlay, modal, close } = shell;
+    const { modal, close } = shell;
 
     modal.appendChild(el('div', 'sbt-modal-text', 'Data is stored exclusively in your browser\'s local storage.'));
 
@@ -412,11 +431,16 @@ const SBT_ASF = (() => {
     const passField = createModalField('IPC Password (optional):', 'password', 'Leave empty if not using IPCPassword', cfg.ipcPassword || '');
     const botField = createModalField('ASF Bot Name:', '', 'ASF', cfg.botName || 'ASF', '12px');
 
+    const errorEl = el('div', 'sbt-modal-text sbt-text-error');
+    errorEl.style.display = 'none';
+    errorEl.style.marginBottom = '10px';
+
     const clearCacheBtn = el('button', 'sbt-btn sbt-btn-cancel', '🗑️ Clear STM Bot Cache');
     clearCacheBtn.type = 'button';
     clearCacheBtn.style.marginBottom = '12px';
     clearCacheBtn.addEventListener('click', async () => {
       await browser.storage.local.remove('sbt_bot_cards_index');
+      _failedBotsThisSession.clear();
       clearCacheBtn.textContent = '✓ Bot cache cleared';
       if (_resultsBoxEl) {
         _resultsBoxEl.textContent = '';
@@ -432,6 +456,7 @@ const SBT_ASF = (() => {
     const saveBtn = el('button', 'sbt-btn sbt-btn-craft', 'Save & Test');
     saveBtn.type = 'button';
     saveBtn.addEventListener('click', async () => {
+      errorEl.style.display = 'none';
       saveBtn.disabled = true;
       cancelBtn.disabled = true;
       saveBtn.textContent = '⏳ Testing...';
@@ -443,9 +468,19 @@ const SBT_ASF = (() => {
             botName: botField.input.value.trim() || 'ASF'
           }
         });
-        await updateAsfButtonState(statusBtn);
+        const statusRes = await updateAsfButtonState(statusBtn);
+        if (statusRes && statusRes.configured && !statusRes.success) {
+          errorEl.textContent = statusRes.error || 'Could not connect to ASF IPC.';
+          errorEl.style.display = 'block';
+          saveBtn.disabled = false;
+          cancelBtn.disabled = false;
+          saveBtn.textContent = 'Save & Test';
+          return;
+        }
         close();
       } catch (err) {
+        errorEl.textContent = (err && err.message) || 'Failed to save configuration.';
+        errorEl.style.display = 'block';
         saveBtn.disabled = false;
         cancelBtn.disabled = false;
         saveBtn.textContent = 'Save & Test';
@@ -457,10 +492,10 @@ const SBT_ASF = (() => {
       urlField.label, urlField.input,
       passField.label, passField.input,
       botField.label, botField.input,
+      errorEl,
       clearCacheBtn, actions
     );
-    overlay.appendChild(modal);
-    document.body.appendChild(overlay);
+    document.body.appendChild(shell.overlay);
   }
 
   return {

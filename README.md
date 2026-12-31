@@ -1,6 +1,6 @@
 # Steam Toolkit
 
-**Steam Toolkit** (`v2.11.13`) is a Firefox WebExtension (Manifest V3) that enhances Steam Badges, Gamecards, Followed Games, Profile Groups, Followed Curators, Community Market, Inventory, and Store App pages with trading/market orderbook intelligence, mass crafting, batch unfollowing, group & curator sorting/cleanup, batch selling, local `.ods` game library ownership tags, and aggregated deals/review metadata.
+**Steam Toolkit** (`v2.12`) is a Firefox WebExtension (Manifest V3) that enhances Steam Badges, Gamecards, Followed Games, Profile Groups, Followed Curators, Community Market, Inventory, and Store App pages with trading/market orderbook intelligence, mass crafting, batch unfollowing, group & curator sorting/cleanup, batch selling, local `.ods` game library ownership tags, and aggregated deals/review metadata.
 
 ## Features
 
